@@ -5,6 +5,7 @@ import { getSync, getTargetCreds } from '../lib/settings.js';
 import * as T from '../target/api.js';
 import { buildProduct } from './builder.js';
 import { enqueue } from './sync.js';
+import { familyProductIds, leadOf } from './styleGroups.js';
 
 function latestStatus(prod: any) {
   const st: any[] = prod?.product_statuses ?? [];
@@ -57,13 +58,16 @@ export { sendEnabled };
  *   (Target FAQ #8: updating through the family endpoint can push approved items back to PENDING).
  */
 export async function pushProduct(productId: string, opts: PushOptions = {}) {
+  // Style group: any member sends the whole family through its lead product
+  { const lead = await leadOf(productId); if (lead !== productId) return pushProduct(lead, opts); }
+  const familyIds = await familyProductIds(productId);
   const p0 = await db.query.products.findFirst({ where: eq(schema.products.id, productId) });
   const ovk = (p0?.overrides as any) ?? {};
   const locked = [true, 'true'].includes(ovk._keep_target_content ?? ovk.keep_target_content);
   const built0 = await buildProduct(productId);
   // which items go out: the chosen SKUs, with the Send switch on; for existing (locked) items only when the
   // hub already holds Target's own data for them, so nothing from Shopify replaces what is on Target
-  const vsAll = await db.select().from(schema.variants).where(eq(schema.variants.productId, productId));
+  const vsAll = await db.select().from(schema.variants).where(inArray(schema.variants.productId, familyIds));
   const vById = new Map(vsAll.map((v) => [v.id, v]));
   const skipped: any[] = [];
   const items = built0.items.filter((it) => {
@@ -82,7 +86,7 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
     return { ok: false, blocked: true, issues: built.issues };
   }
   const p = (await db.query.products.findFirst({ where: eq(schema.products.id, productId) }))!;
-  const vs = await db.select().from(schema.variants).where(eq(schema.variants.productId, productId));
+  const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, familyIds));
   const byId = new Map(vs.map((v) => [v.id, v]));
   const results: any[] = [...skipped];
   try {
@@ -157,7 +161,7 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
       }
     }
     // every item we sent must now have a Target id; otherwise report the push as failed
-    const fresh = await db.select().from(schema.variants).where(eq(schema.variants.productId, productId));
+    const fresh = await db.select().from(schema.variants).where(inArray(schema.variants.productId, familyIds));
     const sentIds = new Set(built.items.map((i) => i.variantId));
     const missing = fresh.filter((v) => sentIds.has(v.id) && !v.targetProductId).map((v) => v.sku);
     const failedRows = results.filter((r) => /failed/.test(r.action));
@@ -189,7 +193,7 @@ export async function refreshProductStatus(productId: string) {
   const p = await db.query.products.findFirst({ where: eq(schema.products.id, productId) });
   if (!p) throw new Error('Product not found');
   if (p.targetParentId) await saveParentFromTarget(productId, await T.getProduct(p.targetParentId));
-  const vs = await db.select().from(schema.variants).where(and(eq(schema.variants.productId, productId), isNotNull(schema.variants.targetProductId)));
+  const vs = await db.select().from(schema.variants).where(and(inArray(schema.variants.productId, await familyProductIds(productId)), isNotNull(schema.variants.targetProductId)));
   for (const v of vs) await saveVariantFromTarget(v.id, await T.getProduct(v.targetProductId!));
   const tcins = await fillMissingTcins(productId);
   return { refreshed: vs.length + (p.targetParentId ? 1 : 0), tcinsFound: tcins };

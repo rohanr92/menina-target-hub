@@ -43,6 +43,7 @@ export default async function (app: FastifyInstance) {
           itemTypeId: p.itemTypeId, itemTypeName: p.itemTypeId ? typeName.get(p.itemTypeId) ?? p.itemTypeId : null,
           theme: detectTheme(p, mine), variants: mine.length, inventory: mine.reduce((a, v) => a + v.inventory, 0),
           statuses, parentTcin: p.targetParentTcin, lastPushError: p.lastPushError, lastPushedAt: p.lastPushedAt, source: p.source,
+          styleGroupId: p.styleGroupId ?? null,
         };
       }),
     };

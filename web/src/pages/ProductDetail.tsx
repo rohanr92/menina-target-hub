@@ -99,6 +99,7 @@ export default function ProductDetail() {
         </label>
         <Btn kind="primary" busy={busy === 'push'} title={keepTarget ? 'Existing item: only SKUs whose Target data is in the hub are sent; unlisted SKUs are skipped' : ''} onClick={() => push(false)}>{onTarget ? 'Send update to Target' : 'Send to Target'}</Btn>
       </PageHead>
+      {p.styleGroupId && <StyleBanner groupId={p.styleGroupId} productId={p.id} />}
 
       <div className="grid3" style={{ marginBottom: 16 }}>
         <Card title="Target setup">
@@ -289,6 +290,23 @@ function OnlySend({ variants, sizeOpt, colorOpt, busy, run, done }: any) {
           <Btn size="sm" disabled={!skuOne} busy={busy === 'only'} onClick={() => apply((v: any) => v.id === skuOne, 'One SKU')}>Keep only this</Btn>
         </div>
       </Field>
+    </div>
+  );
+}
+
+/** This product is one color of a style group: everything is sent as one family through the lead product. */
+function StyleBanner({ groupId, productId }: { groupId: number; productId: string }) {
+  const g = useLoad(() => get('/api/style-groups'), [groupId]);
+  const grp = (g.data ?? []).find((x: any) => x.id === groupId);
+  if (!grp) return null;
+  const isLead = grp.leadProductId === productId;
+  return (
+    <div className="card" style={{ marginBottom: 16, borderColor: '#c7d2fe', background: '#eef2ff' }}>
+      <div className="card-b small">
+        Part of style <b>{grp.name}</b> (parent <span className="mono">{grp.parentSku}</span>) with {grp.members.length} colors: {grp.members.map((m: any) => m.color || m.title).join(', ')}.
+        {' '}Sending this product sends the <b>whole style as one Target family</b>. {isLead ? 'This is the lead: its content edits and image plan apply to every color.' : <>Shared content and images are managed on the lead: <Link to={`/products/${grp.leadProductId}`}>open lead product</Link>.</>}
+        {' '}<Link to="/style-groups">Style groups</Link>
+      </div>
     </div>
   );
 }

@@ -1,8 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import * as T from '../target/api.js';
 import { detectOptions } from './builder.js';
 import { reloadProductFromShopify } from './catalog.js';
+import { familyProductIds, groupOf, memberColor } from './styleGroups.js';
 import { storeTargetProduct } from './targetCatalog.js';
 import { effectiveListing, sendEnabled } from './listing.js';
 
@@ -28,21 +29,29 @@ const imagesOf = (fields: { name: string; value: any }[] | null | undefined) => 
 };
 
 async function load(productId: string) {
-  const p = await db.query.products.findFirst({ where: eq(schema.products.id, productId) });
+  // Style group: the lead product holds the image plan for every color of the family
+  const g = await groupOf(productId);
+  const leadId = g ? g.group.lead_product_id : productId;
+  const p = await db.query.products.findFirst({ where: eq(schema.products.id, leadId) });
   if (!p) throw Object.assign(new Error('Product not found'), { statusCode: 404 });
-  const vs = await db.select().from(schema.variants).where(eq(schema.variants.productId, productId));
+  const members = g ? g.members : [p];
+  const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, members.map((m) => m.id)));
   const { colorOption } = detectOptions(p);
-  const colorOf = (v: typeof vs[number]) => (colorOption ? String((v.options as any)?.[colorOption] ?? '') : '') || ALL;
-  return { p, vs, colorOption, colorOf, plan: ((p.overrides as any)?._image_plan ?? {}) as ImagePlan };
+  const memberOf = new Map(members.map((m) => [m.id, m]));
+  const colorOf = (v: typeof vs[number]) => (g ? memberColor(memberOf.get(v.productId) ?? p, v, g.group) : colorOption ? String((v.options as any)?.[colorOption] ?? '') : '') || ALL;
+  const memberImages = members.flatMap((m) => (m.images as string[]) ?? []);
+  return { p, vs, colorOption: g ? 'Color' : colorOption, colorOf, members, memberImages, plan: ((p.overrides as any)?._image_plan ?? {}) as ImagePlan };
 }
 
 /** Everything the image editor needs: Shopify image pool, colors, what Target shows now, saved plan. */
 export async function imageEditor(productId: string) {
   // always show the latest Shopify photos (new ones added in Shopify appear right away)
   let reloadError: string | null = null;
-  try { await reloadProductFromShopify(productId); } catch (e: any) { reloadError = e?.message ?? String(e); }
-  const { p, vs, colorOption, colorOf, plan } = await load(productId);
-  const pool = [...new Set([...(p.images as string[]), ...vs.map((v) => v.imageUrl).filter(Boolean) as string[]])];
+  for (const id of await familyProductIds(productId)) {
+    try { await reloadProductFromShopify(id); } catch (e: any) { reloadError = e?.message ?? String(e); }
+  }
+  const { p, vs, colorOption, colorOf, plan, memberImages } = await load(productId);
+  const pool = [...new Set([...memberImages, ...vs.map((v) => v.imageUrl).filter(Boolean) as string[]])];
   const groups = new Map<string, typeof vs>();
   for (const v of vs) { const c = colorOf(v); groups.set(c, [...(groups.get(c) ?? []), v]); }
   const colors: any[] = [];

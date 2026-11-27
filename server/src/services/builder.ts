@@ -1,12 +1,13 @@
 // Builds Target Plus item JSON (SA / VAP + VC) from a hub product, and validates it
 // against the item type's taxonomy and Target's content + barcode rules.
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import type { Attribute, Product, Variant } from '../db/schema.js';
 import { getActiveEnv, getSync } from '../lib/settings.js';
 import type { Field, ProductUpdate } from '../target/api.js';
 import { mockUpc, validateBarcode } from './barcode.js';
 import { descriptionWithoutList, fillTemplate, hasHtml, normalize, stripHtml, wordCount } from './text.js';
+import { groupOf, memberColor, memberSize } from './styleGroups.js';
 
 export type Theme = 'SA' | 'size' | 'color' | 'size and color';
 export type SyncTitles = { child: string; standalone: string; parent: string; audience: string; sizeChart: string };
@@ -311,13 +312,18 @@ function pushField(fields: Field[], key: string, raw: string, attr: Attribute | 
 }
 
 export async function buildProduct(productId: string, opts: { checkOff?: boolean; fresh?: boolean } = {}): Promise<BuildResult> {
+  // Style group: every member builds the WHOLE family from its lead product (one parent, all colors as children)
+  const grp = await groupOf(productId);
+  if (grp && grp.group.lead_product_id !== productId) return buildProduct(grp.group.lead_product_id, opts);
   const p = await db.query.products.findFirst({ where: eq(schema.products.id, productId) });
   if (!p) throw new Error('Product not found');
-  const vs = (await db.select().from(schema.variants).where(eq(schema.variants.productId, productId)))
+  const memberIds = grp ? grp.members.map((m) => m.id) : [productId];
+  const memberById = new Map<string, Product>((grp?.members ?? [p]).map((m) => [m.id, m]));
+  const vs = (await db.select().from(schema.variants).where(inArray(schema.variants.productId, memberIds)))
     .filter((v) => v.syncEnabled)
     .sort((a, b) => (a.sku ?? '').localeCompare(b.sku ?? '', undefined, { numeric: true }));
   const issues: Issue[] = [];
-  const theme = detectTheme(p, vs);
+  const theme: Theme = grp ? 'size and color' : detectTheme(p, vs);
   const itemType = p.itemTypeId ? await db.query.itemTypes.findFirst({ where: eq(schema.itemTypes.id, p.itemTypeId) }) : null;
   const sync = await getSync();
   const stage = (await getActiveEnv()) === 'stage';
@@ -381,12 +387,32 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
   }
   const strictFor = (v: Variant | null, level: Ctx['level']) => !opts.fresh && locked && !!(level === 'VAP' ? (p.overrides as any)?._from_target : (v?.overrides as any)?._from_target);
 
-  const ctxFor = (v: Variant | null, level: Ctx['level']): Ctx => ({
-    strict: strictFor(v, level), parentOnTarget, fresh: !!opts.fresh,
-    p, v, vs, level, theme, itemTypeName: itemType.name, stage, forceBrand: sync.stage.forceBrand, images, useMock: sync.stage.useMockBarcodes, titles: sync.titles, sizeValues: sync.sizeValues ?? {}, sizeKeys,
-    size: v && sizeOption ? String((v.options as any)[sizeOption] ?? '') : '',
-    color: v && colorOption ? String((v.options as any)[colorOption] ?? '') : '',
-  });
+  // In a style group each size uses its own product (title, photos, color) with the family's shared content:
+  // the group's description and bullets, and the lead product's edits (Content editor / overrides).
+  const groupProductFor = (v: Variant | null): Product => {
+    if (!grp) return p;
+    const g = grp.group;
+    const base = v ? memberById.get(v.productId) ?? p : p;
+    const shared = {
+      descriptionHtml: g.description ? `<p>${g.description}</p>` : base.descriptionHtml,
+      bullets: g.bullets?.length ? g.bullets : (p.bullets as string[]),
+      itemTypeId: p.itemTypeId,
+      overrides: { ...((base.overrides as any) ?? {}), ...((p.overrides as any) ?? {}) },
+    };
+    return v ? { ...base, ...shared } as Product : { ...p, ...shared, title: g.name } as Product;
+  };
+  const ctxFor = (v: Variant | null, level: Ctx['level']): Ctx => {
+    const pp = groupProductFor(v);
+    const member = v ? memberById.get(v.productId) ?? p : p;
+    return {
+      strict: strictFor(v, level), parentOnTarget, fresh: !!opts.fresh,
+      p: pp, v, vs, level, theme, itemTypeName: itemType.name, stage, forceBrand: sync.stage.forceBrand,
+      images: grp ? [...new Set((member.images as string[]) ?? [])] : images,
+      useMock: sync.stage.useMockBarcodes, titles: sync.titles, sizeValues: sync.sizeValues ?? {}, sizeKeys,
+      size: v ? (grp ? memberSize(member, v) : sizeOption ? String((v.options as any)[sizeOption] ?? '') : '') : '',
+      color: v ? (grp ? memberColor(member, v, grp.group) : colorOption ? String((v.options as any)[colorOption] ?? '') : '') : '',
+    };
+  };
 
   // SKU checks
   const skus = vs.map((v) => v.sku?.trim() ?? '');
@@ -402,7 +428,7 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
       result.items.push({ variantId: v.id, sku: v.sku ?? '', payload: { external_id: v.sku ?? '', relationship_type: 'SA', fields } });
     }
   } else {
-    const parentSku = p.parentExternalId || fillTemplate(sync.parentSkuPattern || 'VAP-{handle}', { handle: (p.handle ?? p.id).toUpperCase(), sku: vs[0]?.sku?.replace(/[-_][^-_]+$/, '') ?? '', title: p.title });
+    const parentSku = (grp ? grp.group.parent_sku : null) || p.parentExternalId || fillTemplate(sync.parentSkuPattern || 'VAP-{handle}', { handle: (p.handle ?? p.id).toUpperCase(), sku: vs[0]?.sku?.replace(/[-_][^-_]+$/, '') ?? '', title: p.title });
     const children = vs.map((v) => {
       const c = ctxFor(v, 'VC');
       const fields = makeFields(c, v.sku ?? v.id);

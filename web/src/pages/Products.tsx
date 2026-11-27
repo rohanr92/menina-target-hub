@@ -62,6 +62,7 @@ export default function Products() {
           </select>
           <button className="btn sm" disabled={!bulkType} onClick={() => run('bulk', () => post('/api/products/bulk', { ids: [...sel], itemTypeId: bulkType }), 'Item type set').then(list.reload)}>Apply</button>
           <button className="btn sm" onClick={() => run('pushmany', () => post('/api/products/push-many', { ids: [...sel] }), (r: any[]) => `${r.filter((x) => x.ok).length} sent · ${r.filter((x) => x.blocked).length} blocked by validation · ${r.filter((x) => x.error).length} failed`).then(list.reload)}>{busy === 'pushmany' ? 'Sending…' : 'Send to Target'}</button>
+          <button className="btn sm" disabled={sel.size < 2} title="Same style in different colors → one Target family" onClick={() => nav(`/style-groups?new=${[...sel].join(',')}`)}>Group as one style</button>
           <button className="btn sm" onClick={() => nav(`/bulk?products=${[...sel].join(',')}`)}>Open in bulk mapping</button>
           <button className="btn sm" onClick={() => setSel(new Set())}>Clear</button>
         </div>
@@ -80,7 +81,7 @@ export default function Products() {
                 <tr key={p.id} className="click" onClick={() => nav(`/products/${p.id}`)}>
                   <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(p.id)} onChange={() => toggle(p.id)} /></td>
                   <td>{p.image ? <img className="thumb" src={p.image} alt="" /> : <div className="thumb" />}</td>
-                  <td><strong>{p.title}</strong><div className="small muted">{p.vendor} · {p.productType} {p.source !== 'shopify' && `· from ${p.source}`}</div></td>
+                  <td><strong>{p.title}</strong>{p.styleGroupId ? <span className="small" style={{ marginLeft: 6, padding: '1px 6px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>style group</span> : null}<div className="small muted">{p.vendor} · {p.productType} {p.source !== 'shopify' && `· from ${p.source}`}</div></td>
                   <td>{p.itemTypeName ?? <span className="warn small">not set</span>}</td>
                   <td>{p.theme === 'SA' ? 'Stand-alone' : `Variations: ${p.theme}`}</td>
                   <td className="num">{p.variants}</td>

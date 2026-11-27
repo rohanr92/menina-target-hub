@@ -120,6 +120,7 @@ export const products = pgTable('products', {
   enabled: boolean('enabled').notNull().default(true),
   lastPushedAt: timestamp('last_pushed_at', { withTimezone: true }),
   lastPushError: text('last_push_error'),
+  styleGroupId: integer('style_group_id'), // Style group: several Shopify products sent as one Target family
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => [index('products_item_type_idx').on(t.itemTypeId)]);

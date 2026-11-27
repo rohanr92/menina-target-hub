@@ -22,6 +22,7 @@ import ListingErrors from './pages/ListingErrors';
 import TestPlan from './pages/TestPlan';
 import Console from './pages/Console';
 import Marketplace from './pages/Marketplace';
+import StyleGroups from './pages/StyleGroups';
 import Logs from './pages/Logs';
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -112,7 +113,7 @@ function StageBanner() {
 
 const NAV: [string, [string, string][]][] = [
   ['Overview', [['/', 'Dashboard'], ['/test-plan', 'Test plan']]],
-  ['Catalog', [['/products', 'Products'], ['/bulk', 'Bulk mapping'], ['/target-catalog', 'Target catalog'], ['/taxonomy', 'Taxonomy & mapping'], ['/inventory', 'Price & inventory'], ['/listing-errors', 'Listing errors']]],
+  ['Catalog', [['/products', 'Products'], ['/style-groups', 'Style groups'], ['/bulk', 'Bulk mapping'], ['/target-catalog', 'Target catalog'], ['/taxonomy', 'Taxonomy & mapping'], ['/inventory', 'Price & inventory'], ['/listing-errors', 'Listing errors']]],
   ['Orders', [['/orders', 'Orders'], ['/returns', 'Returns']]],
   ['Marketplace', [['/marketplace', 'Marketplace portal']]],
   ['Tools', [['/alerts', 'Alerts'], ['/activity', 'Activity'], ['/reports', 'Reports'], ['/console', 'API console'], ['/logs', 'API log'], ['/settings', 'Settings'], ['/go-live', 'Go live']]],
@@ -166,6 +167,7 @@ export default function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/test-plan" element={<TestPlan />} />
             <Route path="/products" element={<Products />} />
+            <Route path="/style-groups" element={<StyleGroups />} />
             <Route path="/products/:id" element={<ProductDetail />} />
             <Route path="/bulk" element={<BulkEdit />} />
             <Route path="/taxonomy" element={<Taxonomy />} />

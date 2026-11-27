@@ -1,6 +1,7 @@
 // Content editor (product page): edit the shared content of a product once — it goes to every size and color.
 // Each field shows what is sent now and the hub's own suggestion (built only from Shopify + your mapping).
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
+import { familyProductIds, leadOf } from './styleGroups.js';
 import { db, schema } from '../db/index.js';
 import { NONE, attrKey, buildProduct, loadTaxo } from './builder.js';
 import { sendEnabled } from './items.js';
@@ -14,10 +15,11 @@ const NAMES: Record<string, string> = {
 const ORDER = (k: string) => (k === 'descriptions.parent_title' ? 0 : k === 'descriptions.long_description' ? 1 : k.startsWith('descriptions.bullets') ? 2 + Number(k.match(/\[(\d+)\]/)?.[1] ?? 0) / 100 : k === 'brands.name' ? 3 : 4);
 
 export async function contentEditor(productId: string) {
+  productId = await leadOf(productId); // style group: the lead holds the family's shared content
   const p = await db.query.products.findFirst({ where: eq(schema.products.id, productId) });
   if (!p) throw Object.assign(new Error('Product not found'), { statusCode: 404 });
   if (!p.itemTypeId) throw Object.assign(new Error('Choose a Target item type first (Target setup › Item type).'), { statusCode: 400 });
-  const vs = await db.select().from(schema.variants).where(eq(schema.variants.productId, productId));
+  const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, await familyProductIds(productId)));
   const [now, fresh, taxo] = await Promise.all([buildProduct(productId, { checkOff: true }), buildProduct(productId, { fresh: true, checkOff: true }), loadTaxo(p.itemTypeId)]);
   const attrs = taxo.attrs.filter((a) => a.group !== 'LOGISTICS');
   const byKey = new Map(attrs.map((a) => [attrKey(a), a]));
@@ -64,6 +66,7 @@ export async function contentEditor(productId: string) {
  * so the parent and all sizes / colors send the same value. Empty = send nothing for that field.
  */
 export async function saveContent(productId: string, values: Record<string, string | null>) {
+  productId = await leadOf(productId);
   const p = await db.query.products.findFirst({ where: eq(schema.products.id, productId) });
   if (!p) throw Object.assign(new Error('Product not found'), { statusCode: 404 });
   const keys = Object.keys(values ?? {}).filter((k) => k && !k.startsWith('_') && !SKIP.some((re) => re.test(k)));
@@ -78,7 +81,7 @@ export async function saveContent(productId: string, values: Record<string, stri
   ov._edited = [...edited];
   if (ov._auto) ov._auto = (ov._auto as string[]).filter((k) => !keys.includes(k));
   await db.update(schema.products).set({ overrides: ov, updatedAt: new Date() }).where(eq(schema.products.id, productId));
-  const vs = await db.select().from(schema.variants).where(eq(schema.variants.productId, productId));
+  const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, await familyProductIds(productId)));
   for (const v of vs) {
     const o: Record<string, any> = { ...((v.overrides as any) ?? {}) };
     let changed = false;
