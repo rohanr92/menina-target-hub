@@ -6,6 +6,7 @@ import { eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import type { Product, Variant } from '../db/schema.js';
 import { descriptionWithoutList, normalize } from './text.js';
+import * as T from '../target/api.js';
 
 export interface StyleGroup {
   id: number; name: string; parent_sku: string; lead_product_id: string;
@@ -105,6 +106,47 @@ export function suggestParentSku(skus: string[], name: string) {
   return skus.includes(base) ? `${base}-P` : base;
 }
 
+/**
+ * Who else already uses this parent SKU: another style group, another product's parent, any size SKU,
+ * or (checkTarget) another item already on Target. Returns a sentence, or null when the SKU is free.
+ */
+export async function parentSkuUsedBy(sku: string, o: { groupId?: number | null; familyIds?: string[]; targetParentId?: string | null; checkTarget?: boolean } = {}): Promise<string | null> {
+  const k = sku.trim().toLowerCase();
+  if (!k) return 'Parent SKU is empty';
+  // when our parent is already live on Target with this SKU, it keeps it: only another live item can clash;
+  // a newer style that copied the SKU is the one blocked
+  const live = !!o.targetParentId;
+  const gs = (await db.execute(sql`SELECT g.id, g.name, p.target_parent_id FROM style_groups g LEFT JOIN products p ON p.id = g.lead_product_id
+    WHERE lower(g.parent_sku) = ${k} AND g.id <> ${o.groupId ?? 0}`)).rows as any[];
+  const g = gs.find((x) => !live || (x.target_parent_id && x.target_parent_id !== o.targetParentId));
+  if (g) return `Parent SKU ${sku} is already used by style group "${g.name}"`;
+  const fam = o.familyIds ?? [];
+  const prods = await db.select({ id: schema.products.id, title: schema.products.title, tp: schema.products.targetParentId }).from(schema.products).where(sql`lower(${schema.products.parentExternalId}) = ${k}`);
+  const other = prods.find((x) => !fam.includes(x.id) && (!live || (x.tp && x.tp !== o.targetParentId)));
+  if (other) return `Parent SKU ${sku} is already the parent of "${other.title}"`;
+  const v = (await db.execute(sql`SELECT v.sku, p.title FROM variants v JOIN products p ON p.id = v.product_id WHERE lower(v.sku) = ${k} LIMIT 1`)).rows[0] as any;
+  if (v) return `Parent SKU ${sku} is the same as a size SKU (${v.sku} of "${v.title}")`;
+  if (o.checkTarget) {
+    try {
+      const onT = (await T.getCatalog({ external_id: sku })).filter((c: any) => String(c.external_id ?? '').toLowerCase() === k);
+      const taken = onT.find((c: any) => !o.targetParentId || c.id !== o.targetParentId);
+      if (taken) return `Parent SKU ${sku} already exists on Target as another item${taken.tcin ? ` (TCIN ${taken.tcin})` : ''}`;
+    } catch (e: any) { console.warn('[style groups] Target parent SKU check failed:', e?.message ?? e); }
+  }
+  return null;
+}
+
+/** A free parent SKU: base, else base-2, base-3 … (also avoiding SKUs in `taken`). */
+export async function uniqueParentSku(base: string, o: { groupId?: number | null; familyIds?: string[]; taken?: Set<string> } = {}) {
+  const clean = base.trim() || 'VAP-STYLE';
+  for (let i = 1; i < 100; i++) {
+    const cand = i === 1 ? clean : `${clean}-${i}`;
+    if (o.taken?.has(cand.toLowerCase())) continue;
+    if (!(await parentSkuUsedBy(cand, o))) { o.taken?.add(cand.toLowerCase()); return cand; }
+  }
+  return `${clean}-${Date.now().toString(36).toUpperCase()}`;
+}
+
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 const hasColor = (s: string, colors: string[]) => colors.some((c) => c && new RegExp(`\\b${esc(c)}\\b`, 'i').test(s));
 
@@ -133,7 +175,7 @@ export function familyBullets(bulletLists: string[][], colors: string[]): string
 }
 
 /** Draft a group from products: name, lead, parent SKU, colors, description, bullets. */
-export async function draftGroup(productIds: string[], leadId?: string) {
+export async function draftGroup(productIds: string[], leadId?: string, opts: { taken?: Set<string> } = {}) {
   const ps = await db.select().from(schema.products).where(inArray(schema.products.id, productIds));
   if (ps.length < 2) throw bad('Pick at least 2 products');
   const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, ps.map((p) => p.id)));
@@ -146,7 +188,10 @@ export async function draftGroup(productIds: string[], leadId?: string) {
   const name = styleName(lead.title, allColors);
   const colors = Object.fromEntries(ordered.map((p) => [p.id, colorLabelOf(p, vOf(p.id), name)]));
   const labelWords = [...new Set([...allColors, ...Object.values(colors).map((c) => c.toLowerCase())])].filter(Boolean);
-  const parentSku = lead.parentExternalId || suggestParentSku(vs.map((v) => v.sku ?? ''), name);
+  const fam = ps.map((p) => p.id);
+  const parentSku = lead.parentExternalId && !(await parentSkuUsedBy(lead.parentExternalId, { familyIds: fam, groupId: lead.styleGroupId }))
+    ? lead.parentExternalId
+    : await uniqueParentSku(suggestParentSku(vs.map((v) => v.sku ?? ''), name), { familyIds: fam, groupId: lead.styleGroupId, taken: opts.taken });
   return {
     name, leadProductId: lead.id, parentSku, colors,
     description: familyDescription(ordered.map((p) => descriptionWithoutList(p.descriptionHtml)), labelWords),
@@ -168,12 +213,13 @@ export async function suggestGroups() {
     buckets.set(key, [...(buckets.get(key) ?? []), p]);
   }
   const out: any[] = [];
+  const taken = new Set<string>(); // two suggestions never get the same parent SKU
   for (const list of buckets.values()) {
     if (list.length < 2) continue;
     // members already on Target as their own family cannot be moved under another parent
     const onTarget = list.filter((p) => p.targetParentId || (vBy.get(p.id) ?? []).some((v) => v.targetProductId));
     if (onTarget.length > 1) continue;
-    const d = await draftGroup(list.map((p) => p.id));
+    const d = await draftGroup(list.map((p) => p.id), undefined, { taken });
     out.push({ name: d.name, parentSku: d.parentSku, leadProductId: d.leadProductId, members: d.members });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -213,9 +259,11 @@ export async function saveGroup(body: any, id?: number) {
   const name = String(body.name ?? '').trim();
   if (!name) throw bad('Name the style (the parent title, without the color)');
   let parentSku = String(body.parentSku ?? '').trim();
-  if (lead.targetParentId && lead.parentExternalId) parentSku = lead.parentExternalId; // the live parent keeps its SKU
-  if (!parentSku) throw bad('Parent SKU is required');
-  if (vs.some((v) => v.sku === parentSku)) throw bad(`Parent SKU ${parentSku} is the same as a size SKU; choose another`);
+  const live = !!(lead.targetParentId && lead.parentExternalId);
+  if (live) parentSku = lead.parentExternalId!; // the live parent keeps its SKU
+  if (!parentSku) parentSku = await uniqueParentSku(suggestParentSku(vs.map((v) => v.sku ?? ''), name), { groupId: id, familyIds: productIds }); // left empty: make one
+  const clash = await parentSkuUsedBy(parentSku, { groupId: id, familyIds: productIds, targetParentId: lead.targetParentId, checkTarget: !live });
+  if (clash) throw bad(`${clash}. Every style needs its own parent SKU: change it, or clear the box to make one automatically.`);
   const colors: Record<string, string> = Object.fromEntries(productIds.map((pid) => [pid, String(body.colors?.[pid] ?? '').trim()]));
   // every color must be different, or Target sees two sizes with the same size + color
   const seen = new Map<string, string>();
@@ -275,12 +323,22 @@ export async function listGroups() {
   if (!groups.length) return [];
   const members = await db.select().from(schema.products).where(inArray(schema.products.styleGroupId, groups.map((g) => g.id)));
   const vs = members.length ? await db.select().from(schema.variants).where(inArray(schema.variants.productId, members.map((m) => m.id))) : [];
+  const parents = await db.select({ id: schema.products.id, title: schema.products.title, pe: schema.products.parentExternalId, sg: schema.products.styleGroupId, tp: schema.products.targetParentId }).from(schema.products).where(sql`${schema.products.parentExternalId} IS NOT NULL`);
+  const liveOf = (g: any) => parents.find((x) => x.id === g.lead_product_id)?.tp ?? null;
+  const clashOf = (g: any) => {
+    const k = String(g.parent_sku ?? '').toLowerCase();
+    const mine = liveOf(g); // a style already live with this parent keeps it; only the copy is flagged
+    const og = groups.find((x) => x.id !== g.id && String(x.parent_sku ?? '').toLowerCase() === k && (!mine || (liveOf(x) && liveOf(x) !== mine)));
+    if (og) return `Same parent SKU as style "${og.name}"`;
+    const op = parents.find((x) => x.sg !== g.id && String(x.pe).toLowerCase() === k && (!mine || (x.tp && x.tp !== mine)));
+    return op ? `Same parent SKU as "${op.title}"` : null;
+  };
   return groups.map((g) => {
     const ms = members.filter((m) => m.styleGroupId === g.id).sort((a, b) => (a.id === g.lead_product_id ? -1 : b.id === g.lead_product_id ? 1 : a.title.localeCompare(b.title)));
     const lead = ms.find((m) => m.id === g.lead_product_id);
     const gv = vs.filter((v) => ms.some((m) => m.id === v.productId));
     return {
-      id: g.id, name: g.name, parentSku: g.parent_sku, leadProductId: g.lead_product_id, colors: g.colors ?? {}, description: g.description, bullets: g.bullets ?? [],
+      id: g.id, name: g.name, parentSku: g.parent_sku, parentSkuClash: clashOf(g), leadProductId: g.lead_product_id, colors: g.colors ?? {}, description: g.description, bullets: g.bullets ?? [],
       parentTcin: lead?.targetParentTcin ?? null, parentOnTarget: !!lead?.targetParentId, lastPushError: lead?.lastPushError ?? null, lastPushedAt: lead?.lastPushedAt ?? null,
       sizes: gv.length, sizesOnTarget: gv.filter((v) => v.targetProductId).length,
       members: ms.map((m) => ({ id: m.id, title: m.title, image: (m.images as string[])[0] ?? null, color: (g.colors ?? {})[m.id] ?? '', itemTypeId: m.itemTypeId,

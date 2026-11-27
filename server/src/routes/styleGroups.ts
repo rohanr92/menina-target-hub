@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { pushProduct } from '../services/items.js';
-import { deleteGroup, draftGroup, getGroup, listGroups, saveGroup, suggestGroups } from '../services/styleGroups.js';
+import { deleteGroup, draftGroup, getGroup, listGroups, parentSkuUsedBy, saveGroup, suggestGroups, suggestParentSku, uniqueParentSku } from '../services/styleGroups.js';
+import { db, schema } from '../db/index.js';
+import { inArray } from 'drizzle-orm';
 import { buildProduct } from '../services/builder.js';
 
 export default async function (app: FastifyInstance) {
@@ -8,6 +10,18 @@ export default async function (app: FastifyInstance) {
   app.get('/api/style-groups/suggestions', async () => suggestGroups());
   /** A draft for these products: name, lead, parent SKU, color per product, description + bullets made from all colors. */
   app.post('/api/style-groups/draft', async (req) => { const b = req.body as any; return draftGroup((b?.productIds ?? []).map(String), b?.leadProductId); });
+  /** Is this parent SKU free (hub + Target)? Also gives a free one made from the SKUs. */
+  app.post('/api/style-groups/parent-sku', async (req) => {
+    const b = (req.body ?? {}) as any;
+    const ids: string[] = (b.productIds ?? []).map(String);
+    const groupId = b.id ? Number(b.id) : null;
+    const lead = ids.length ? (await db.select().from(schema.products).where(inArray(schema.products.id, ids))).find((p) => p.id === String(b.leadProductId)) : undefined;
+    const vs = ids.length ? await db.select({ sku: schema.variants.sku }).from(schema.variants).where(inArray(schema.variants.productId, ids)) : [];
+    const sku = String(b.sku ?? '').trim();
+    const clash = sku ? await parentSkuUsedBy(sku, { groupId, familyIds: ids, targetParentId: lead?.targetParentId, checkTarget: true }) : null;
+    const suggestion = await uniqueParentSku(suggestParentSku(vs.map((v) => v.sku ?? ''), String(b.name ?? 'style')), { groupId, familyIds: ids });
+    return { sku, free: !!sku && !clash, clash, suggestion };
+  });
   app.post('/api/style-groups', async (req) => saveGroup(req.body as any));
   app.put('/api/style-groups/:id', async (req) => saveGroup(req.body as any, Number((req.params as any).id)));
   app.delete('/api/style-groups/:id', async (req) => deleteGroup(Number((req.params as any).id)));

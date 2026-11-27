@@ -24,6 +24,12 @@ function GroupEditor({ initial, onClose, onSaved }: { initial: Draft; onClose: (
   const search = async () => { const r = await get(`/api/products?q=${encodeURIComponent(q)}`); setFound((r.items ?? []).filter((p: any) => !ids.includes(p.id))); };
   const add = (p: any) => { setF((x) => ({ ...x, members: [...x.members, { id: p.id, title: p.title, image: p.image, color: '', skus: p.variants }] })); setFound((l) => l.filter((y) => y.id !== p.id)); };
   const remove = (id: string) => setF((x) => ({ ...x, members: x.members.filter((m) => m.id !== id), leadProductId: x.leadProductId === id ? (x.members.find((m) => m.id !== id)?.id ?? '') : x.leadProductId }));
+  const [skuCheck, setSkuCheck] = useState<any>(null);
+  const checkSku = async (makeNew = false) => {
+    const r = await post('/api/style-groups/parent-sku', { sku: makeNew ? '' : f.parentSku, id: f.id, productIds: ids, leadProductId: f.leadProductId, name: f.name }).catch(() => null);
+    if (!r) return;
+    if (makeNew) { set('parentSku', r.suggestion); setSkuCheck({ sku: r.suggestion, free: true }); } else if (r.sku) setSkuCheck(r);
+  };
   const save = () => run('save', async () => {
     const body = { name: f.name, parentSku: f.parentSku, leadProductId: f.leadProductId, productIds: ids, colors: f.colors, description: f.description, bullets: f.bullets };
     const r = f.id ? await put(`/api/style-groups/${f.id}`, body) : await post('/api/style-groups', body);
@@ -35,7 +41,13 @@ function GroupEditor({ initial, onClose, onSaved }: { initial: Draft; onClose: (
       <div className="grid2">
         <div className="stack">
           <Field label="Style name (parent title, without the color)"><input value={f.name} onChange={(e) => set('name', e.target.value)} /></Field>
-          <Field label="Parent SKU" hint="Made from the start all the SKUs share. It must not be a size SKU."><input value={f.parentSku} onChange={(e) => set('parentSku', e.target.value)} /></Field>
+          <Field label="Parent SKU" hint="Every style needs its own parent SKU. It is checked against your other styles, all SKUs and Target before saving and before sending. Leave empty to make one automatically.">
+            <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+              <input style={{ flex: 1 }} value={f.parentSku} placeholder="Automatic" onChange={(e) => { set('parentSku', e.target.value); setSkuCheck(null); }} onBlur={() => checkSku()} />
+              <Btn size="sm" onClick={() => checkSku(true)}>Make a free one</Btn>
+            </div>
+            {skuCheck && (skuCheck.clash ? <div className="small bad">{skuCheck.clash}</div> : skuCheck.free ? <div className="small ok">✓ {skuCheck.sku} is free</div> : null)}
+          </Field>
           <Field label={`Colors in this style (${f.members.length})`} hint="The lead product gives the shared details (item type, your content edits). Each color keeps its own photos, SKUs, barcodes and sizes.">
             <div className="stack">
               {f.members.map((m) => (
@@ -160,7 +172,7 @@ export default function StyleGroups() {
               {list.length === 0 && <tr><td colSpan={5} className="empty">No styles yet. Create one from a suggestion, or select products on the Products page › “Group as one style”.</td></tr>}
               {list.map((g) => (
                 <tr key={g.id}>
-                  <td><b>{g.name}</b><div className="small muted mono">{g.parentSku}</div>{g.lastPushError && <div className="small bad">{String(g.lastPushError).slice(0, 90)}</div>}</td>
+                  <td><b>{g.name}</b><div className="small muted mono">{g.parentSku}</div>{g.parentSkuClash && <div className="small bad">⚠ {g.parentSkuClash} — Edit and change it before sending</div>}{g.lastPushError && <div className="small bad">{String(g.lastPushError).slice(0, 90)}</div>}</td>
                   <td><div className="row" style={{ gap: 6 }}>{g.members.map((m: any) => <Link key={m.id} to={`/products/${m.id}`} className="row small" style={{ gap: 4, padding: '2px 8px', borderRadius: 999, background: m.id === g.leadProductId ? '#eef2ff' : '#f1f5f9' }} title={m.title}>{thumb(m.image)}{m.color || m.title}{m.id === g.leadProductId ? ' · lead' : ''}</Link>)}</div></td>
                   <td className="num">{g.sizesOnTarget} / {g.sizes}</td>
                   <td className="small">{g.parentOnTarget ? <><Status value="SENT" /> {g.parentTcin ? <span className="mono">TCIN {g.parentTcin}</span> : null}</> : <span className="muted">not sent</span>}</td>

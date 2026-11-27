@@ -7,7 +7,7 @@ import { getActiveEnv, getSync } from '../lib/settings.js';
 import type { Field, ProductUpdate } from '../target/api.js';
 import { mockUpc, validateBarcode } from './barcode.js';
 import { descriptionWithoutList, fillTemplate, hasHtml, normalize, stripHtml, wordCount } from './text.js';
-import { groupOf, memberColor, memberSize } from './styleGroups.js';
+import { groupOf, memberColor, memberSize, parentSkuUsedBy } from './styleGroups.js';
 
 export type Theme = 'SA' | 'size' | 'color' | 'size and color';
 export type SyncTitles = { child: string; standalone: string; parent: string; audience: string; sizeChart: string };
@@ -475,6 +475,10 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
     result.parent = { external_id: parentSku, relationship_type: 'VAP', fields: parentFields };
     result.items = children;
     if (skus.includes(parentSku)) issues.push({ level: 'error', scope: 'parent', message: `Parent SKU ${parentSku} must differ from child SKUs` });
+    else {
+      const clash = await parentSkuUsedBy(parentSku, { groupId: grp?.group.id ?? null, familyIds: grp ? grp.members.map((m) => m.id) : [p.id], targetParentId: p.targetParentId });
+      if (clash) issues.push({ level: 'error', scope: 'parent', message: `${clash}. Each style needs its own parent SKU.` });
+    }
     const combos = children.map((ch) => ch.payload.fields.filter((f) => f.name.startsWith('child_variations.')).map((f) => f.value).join('/'));
     const dupCombo = combos.filter((x, i) => combos.indexOf(x) !== i);
     if (dupCombo.length) issues.push({ level: 'error', scope: 'product', message: `Two children share the same variation value: ${[...new Set(dupCombo)].join(', ')}` });

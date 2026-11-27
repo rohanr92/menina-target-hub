@@ -5,7 +5,7 @@ import { getSync, getTargetCreds } from '../lib/settings.js';
 import * as T from '../target/api.js';
 import { buildProduct } from './builder.js';
 import { enqueue } from './sync.js';
-import { familyProductIds, leadOf } from './styleGroups.js';
+import { familyProductIds, leadOf, parentSkuUsedBy } from './styleGroups.js';
 
 function latestStatus(prod: any) {
   const st: any[] = prod?.product_statuses ?? [];
@@ -84,6 +84,11 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
   const errors = built.issues.filter((i) => i.level === 'error');
   if (errors.length && !opts.force) {
     return { ok: false, blocked: true, issues: built.issues };
+  }
+  // the parent SKU must be this style's alone, in the hub and on Target; checked on every send, even forced
+  if (built.parent) {
+    const clash = await parentSkuUsedBy(built.parent.external_id, { groupId: p0?.styleGroupId ?? null, familyIds, targetParentId: p0?.targetParentId, checkTarget: true });
+    if (clash) return { ok: false, blocked: true, issues: [{ level: 'error', scope: 'parent', message: `${clash}. Nothing was sent. Give this style its own parent SKU (Style groups › Edit).` }, ...built.issues] };
   }
   const p = (await db.query.products.findFirst({ where: eq(schema.products.id, productId) }))!;
   const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, familyIds));
