@@ -81,9 +81,9 @@ export default function Products() {
                 <tr key={p.id} className="click" onClick={() => nav(`/products/${p.id}`)}>
                   <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(p.id)} onChange={() => toggle(p.id)} /></td>
                   <td>{p.image ? <img className="thumb" src={p.image} alt="" /> : <div className="thumb" />}</td>
-                  <td><strong>{p.title}</strong>{p.styleGroupId ? <span className="small" style={{ marginLeft: 6, padding: '1px 6px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>style group</span> : null}<div className="small muted">{p.vendor} · {p.productType} {p.source !== 'shopify' && `· from ${p.source}`}</div></td>
+                  <td><strong>{p.title}</strong>{p.style ? <span className="small" title={`Sent to Target in the family “${p.style.name}” (parent ${p.style.parentSku})`} style={{ marginLeft: 6, padding: '1px 6px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>Style: {p.style.name}{p.style.lead ? ' · lead' : ''}</span> : null}<div className="small muted">{p.vendor} · {p.productType} {p.source !== 'shopify' && `· from ${p.source}`}</div></td>
                   <td>{p.itemTypeName ?? <span className="warn small">not set</span>}</td>
-                  <td>{p.theme === 'SA' ? 'Stand-alone' : `Variations: ${p.theme}`}</td>
+                  <td>{p.style ? 'Variations: size and color (style)' : p.theme === 'SA' ? 'Stand-alone' : `Variations: ${p.theme}`}</td>
                   <td className="num">{p.variants}</td>
                   <td className="num">{p.inventory}</td>
                   <td><div className="row" style={{ gap: 4 }}>{Object.entries(p.statuses).map(([s, n]) => <span key={s} className="row" style={{ gap: 3 }}><Status value={s} />{(n as number) > 1 && <span className="small muted">×{n as number}</span>}</span>)}</div>{p.lastPushError && <div className="small bad">{p.lastPushError.slice(0, 90)}</div>}</td>

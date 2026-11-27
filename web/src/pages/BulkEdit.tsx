@@ -6,6 +6,7 @@ import { Btn, Card, Loading, Modal, PageHead, Status, useAction, useLoad, useToa
 
 type Col = { key: string; name: string; type: string; section: string; required: boolean; maxSelections: number; attrId: string | null; values: string[] | null; valueCount: number; description: string | null };
 type Row = {
+  familyId?: string; style?: { id: number; name: string; parentSku: string; leadProductId: string; colors: number; color: string } | null;
   variantId: string; productId: string; sku: string; productTitle: string; variantTitle: string; options: Record<string, string>;
   image: string | null; productImages: string[]; price: string | null; inventory: number; barcode: string | null; mockBarcode: string | null;
   itemTypeId: string | null; itemTypeName: string | null; theme: string; level: string; listingStatus: string | null; tcin: string | null;
@@ -517,7 +518,8 @@ export default function BulkEdit() {
     run('bulk', async () => { await post('/api/grid/bulk', { variantIds: [...sel], key, value }); setBulkNonce((n) => n + 1); reload(); }, `${key === '__itemType' ? 'Item type' : 'Value'} set on ${sel.size} SKU(s)`);
   };
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const selectProduct = (pid: string) => setSel((s) => { const ids = rows.filter((r) => r.productId === pid).map((r) => r.variantId); const n = new Set(s); const all = ids.every((i) => n.has(i)); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); return n; });
+  const fam = (r: Row) => r.familyId ?? r.productId;
+  const selectProduct = (pid: string) => setSel((s) => { const ids = rows.filter((r) => fam(r) === pid).map((r) => r.variantId); const n = new Set(s); const all = ids.every((i) => n.has(i)); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); return n; });
 
   const sheet = (kind: 'selected' | 'view' | 'blank') => run('sheet', () => download('/api/grid/sheet', {
     itemTypeId, blank: kind === 'blank', variantIds: kind === 'selected' ? [...sel] : undefined, filter: kind === 'view' ? filter : undefined,
@@ -664,7 +666,7 @@ export default function BulkEdit() {
                 </tr>
               )}
               {rows.map((r, i) => {
-                const firstOfProduct = i === 0 || rows[i - 1].productId !== r.productId;
+                const firstOfProduct = i === 0 || fam(rows[i - 1]) !== fam(r);
                 const imgCount = imageCols.filter((c) => r.values[c.key] && r.values[c.key] !== NONE).length;
                 return (
                   <tr key={r.variantId} className={`${sel.has(r.variantId) ? 'sel' : ''} ${firstOfProduct ? 'pfirst' : ''}`}>
@@ -679,7 +681,8 @@ export default function BulkEdit() {
                         {r.image ? <img className="thumb sm" src={r.image} alt="" /> : <div className="thumb sm" />}
                         <div>
                           <div className="ellipsis" title={r.productTitle}>{r.productTitle}</div>
-                          {firstOfProduct && rows.filter((x) => x.productId === r.productId).length > 1 && <button className="link-btn small" onClick={() => selectProduct(r.productId)}>select all sizes</button>}
+                          {firstOfProduct && r.style && <div className="small" title={`Style group: ${r.style.colors} colors sent to Target as one family`} style={{ color: '#4338ca' }}>Style · {r.style.colors} colors · parent {r.style.parentSku}</div>}
+                          {firstOfProduct && rows.filter((x) => fam(x) === fam(r)).length > 1 && <button className="link-btn small" onClick={() => selectProduct(fam(r))}>{r.style ? 'select all colors & sizes' : 'select all sizes'}</button>}
                         </div>
                       </div>
                     </td>

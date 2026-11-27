@@ -125,6 +125,8 @@ interface Ctx {
   strict?: boolean;
   /** Suggestion mode: ignore every saved value and Target copy, build only from Shopify + mapping. */
   fresh?: boolean;
+  /** Style group name: always the parent title of the family (set in Style groups). */
+  groupName?: string;
   /** Parent fields as Target has them (to tell Target's parent data apart from your own product edits). */
   parentOnTarget?: Map<string, string>;
   src?: string; original?: string; // set by resolve(): where the value came from
@@ -248,6 +250,11 @@ export const attrKey = (a: Attribute) => a.mappedProperty || a.attributeId;
 /** Resolve one attribute value for an item. Returns raw string (may contain "|" for multi-values). */
 function resolve(key: string, rule: MappingRule | undefined, c: Ctx): string | undefined {
   c.original = undefined;
+  if (c.groupName && key === 'descriptions.parent_title') {
+    // a style group's parent title always follows the style name (your title rule, e.g. "<Brand> Women's <style>")
+    c.src = 'Style group name + title rule';
+    return renderTitle(c.titles.parent, titleVars({ ...c, p: { ...c.p, title: c.groupName } as Product, v: null, size: '', color: '' })) || c.groupName;
+  }
   const vov = c.fresh ? undefined : (c.v?.overrides as any)?.[key];
   const ov = c.fresh ? undefined : vov ?? (c.p.overrides as any)?.[key];
   // stage only accepts the test brand, even if you typed your real brand on the SKU (your brand still goes in the title)
@@ -399,13 +406,14 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
       itemTypeId: p.itemTypeId,
       overrides: { ...((base.overrides as any) ?? {}), ...((p.overrides as any) ?? {}) },
     };
-    return v ? { ...base, ...shared } as Product : { ...p, ...shared, title: g.name } as Product;
+    // every title in the family is made from the style name (+ the color and size of each child)
+    return v ? { ...base, ...shared, title: g.name } as Product : { ...p, ...shared, title: g.name } as Product;
   };
   const ctxFor = (v: Variant | null, level: Ctx['level']): Ctx => {
     const pp = groupProductFor(v);
     const member = v ? memberById.get(v.productId) ?? p : p;
     return {
-      strict: strictFor(v, level), parentOnTarget, fresh: !!opts.fresh,
+      strict: strictFor(v, level), parentOnTarget, fresh: !!opts.fresh, groupName: grp?.group.name,
       p: pp, v, vs, level, theme, itemTypeName: itemType.name, stage, forceBrand: sync.stage.forceBrand,
       images: grp ? [...new Set((member.images as string[]) ?? [])] : images,
       useMock: sync.stage.useMockBarcodes, titles: sync.titles, sizeValues: sync.sizeValues ?? {}, sizeKeys,

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { leadOf } from '../services/styleGroups.js';
 import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { runJob } from '../jobs/scheduler.js';
@@ -32,6 +33,8 @@ export default async function (app: FastifyInstance) {
     const vs = ids.length ? await db.select().from(schema.variants).where(inArray(schema.variants.productId, ids)) : [];
     const types = await db.select({ id: schema.itemTypes.id, name: schema.itemTypes.name }).from(schema.itemTypes);
     const typeName = new Map(types.map((t) => [t.id, t.name]));
+    const gids = [...new Set(rows.map((r) => r.styleGroupId).filter(Boolean))] as number[];
+    const styleName = new Map<number, any>(gids.length ? ((await db.execute(sql`SELECT id, name, parent_sku, lead_product_id FROM style_groups WHERE id IN (${sql.join(gids.map((g) => sql`${g}`), sql`, `)})`)).rows as any[]).map((g) => [g.id, g]) : []);
     return {
       total: n, page: Number(page), pageSize: limit,
       items: rows.map((p) => {
@@ -43,7 +46,7 @@ export default async function (app: FastifyInstance) {
           itemTypeId: p.itemTypeId, itemTypeName: p.itemTypeId ? typeName.get(p.itemTypeId) ?? p.itemTypeId : null,
           theme: detectTheme(p, mine), variants: mine.length, inventory: mine.reduce((a, v) => a + v.inventory, 0),
           statuses, parentTcin: p.targetParentTcin, lastPushError: p.lastPushError, lastPushedAt: p.lastPushedAt, source: p.source,
-          styleGroupId: p.styleGroupId ?? null,
+          styleGroupId: p.styleGroupId ?? null, style: p.styleGroupId ? { name: styleName.get(p.styleGroupId)?.name, parentSku: styleName.get(p.styleGroupId)?.parent_sku, lead: styleName.get(p.styleGroupId)?.lead_product_id === p.id } : null,
         };
       }),
     };
@@ -188,7 +191,9 @@ export default async function (app: FastifyInstance) {
   app.post('/api/products/push-many', async (req) => {
     const { ids, variantIds } = req.body as { ids: string[]; variantIds?: string[] };
     const out: any[] = [];
-    for (const id of ids ?? []) out.push({ id, ...(await pushProduct(id, { onlyVariantIds: variantIds })) });
+    const leads: string[] = [];
+    for (const id of ids ?? []) { const l = await leadOf(id); if (!leads.includes(l)) leads.push(l); } // a style group is sent once, as one family
+    for (const id of leads) out.push({ id, ...(await pushProduct(id, { onlyVariantIds: variantIds })) });
     return out.map((r) => ({
       id: r.id, ok: r.ok, blocked: (r as any).blocked, error: (r as any).error, errors: r.issues?.filter((i: any) => i.level === 'error').length,
       sent: (r.results ?? []).filter((x: any) => x.action !== 'skipped').length, skipped: (r.results ?? []).filter((x: any) => x.action === 'skipped'),

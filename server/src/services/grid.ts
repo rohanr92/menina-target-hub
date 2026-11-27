@@ -10,6 +10,7 @@ import { descriptionWithoutList, normalize, stripHtml } from './text.js';
 import { parseCsv, syncAttributes, syncValues } from './taxonomy.js';
 import { importAllowedItemTypes, refreshReport, requestReport } from './reports.js';
 import { sendEnabled } from './items.js';
+import { familyProductIds, groupOf, memberColor, memberSize } from './styleGroups.js';
 
 export type Section = 'listing' | 'variation' | 'required' | 'images' | 'bullets' | 'optional';
 export interface GridColumn {
@@ -90,6 +91,8 @@ export interface GridRow {
   barcode: string | null; mockBarcode: string | null; itemTypeId: string | null; itemTypeName: string | null;
   theme: string; level: 'SA' | 'VC'; listingStatus: string | null; validationStatus: string | null; tcin: string | null; onTarget: boolean; send?: boolean; sendAuto?: boolean;
   syncEnabled: boolean; values: Record<string, string>; sources: Record<string, string>; sourceText: Record<string, string>; errors: string[]; warnings: number;
+  /** Rows of one Target family share this: the product id, or "g<id>" for a style group (several colors = one family). */
+  familyId: string; style?: { id: number; name: string; parentSku: string; leadProductId: string; colors: number; color: string } | null;
 }
 
 const ovText = (x: any) => (Array.isArray(x) ? x.join('|') : x === undefined || x === null ? undefined : String(x));
@@ -126,14 +129,24 @@ export async function buildRows(prods: Product[], vs: Variant[]): Promise<GridRo
   const types = await db.select({ id: schema.itemTypes.id, name: schema.itemTypes.name }).from(schema.itemTypes);
   const typeName = new Map(types.map((t) => [t.id, t.name]));
   const rows: GridRow[] = [];
+  const builtCache = new Map<string, Awaited<ReturnType<typeof buildProduct>> | null>(); // a style group is built once (from its lead)
   for (const p of prods) {
     const mine = vs.filter((v) => v.productId === p.id).sort((a, b) => (a.sku ?? '').localeCompare(b.sku ?? '', undefined, { numeric: true }));
     if (!mine.length) continue;
+    const fam = await groupOf(p.id);
+    const lead = fam ? fam.members[0] : p;
     const allVariants = await db.select().from(schema.variants).where(eq(schema.variants.productId, p.id));
-    const theme = detectTheme(p, allVariants);
+    const theme = fam ? 'size and color' : detectTheme(p, allVariants);
     let built: Awaited<ReturnType<typeof buildProduct>> | null = null;
-    if (p.itemTypeId) { try { built = await buildProduct(p.id, { checkOff: true }); } catch { built = null; } }
-    const pAuto = autoKeys(p);
+    const typeId = p.itemTypeId ?? lead.itemTypeId;
+    if (typeId) {
+      if (!builtCache.has(lead.id)) { try { builtCache.set(lead.id, await buildProduct(lead.id, { checkOff: true })); } catch { builtCache.set(lead.id, null); } }
+      built = builtCache.get(lead.id) ?? null;
+    }
+    // in a style group, family-wide edits live on the lead product
+    const pOv: Record<string, any> = fam ? { ...((p.overrides as any) ?? {}), ...((lead.overrides as any) ?? {}) } : ((p.overrides as any) ?? {});
+    const pAuto = fam ? [...new Set([...autoKeys(p), ...autoKeys(lead)])] : autoKeys(p);
+    const style = fam ? { id: fam.group.id, name: fam.group.name, parentSku: fam.group.parent_sku, leadProductId: fam.group.lead_product_id, colors: fam.members.length, color: '' } : null;
     for (const v of mine) {
       const vAuto = variantAutoKeys(v);
       const scope = v.sku ?? v.id;
@@ -148,13 +161,22 @@ export async function buildRows(prods: Product[], vs: Variant[]): Promise<GridRo
         }
       } else {
         Object.assign(values, basicValues(p, v, theme));
-        for (const k of Object.keys(values)) sourceText[k] = 'From Shopify';
+        if (fam) {
+          // no item type yet: still show the family as it will be sent (style name, the color of this product)
+          const color = memberColor(p, v, fam.group), size = memberSize(p, v);
+          values['descriptions.parent_title'] = fam.group.name;
+          values['descriptions.title'] = [fam.group.name, color, size].filter(Boolean).join(' - ');
+          if (color) values['child_variations.color'] = color;
+          if (fam.group.description) values['descriptions.long_description'] = fam.group.description;
+          if (fam.group.bullets?.length) { for (const k of Object.keys(values)) if (k.startsWith('descriptions.bullets[')) delete values[k]; fam.group.bullets.forEach((b, i) => { values[`descriptions.bullets[${i + 1}]`] = b; }); }
+        }
+        for (const k of Object.keys(values)) sourceText[k] = fam && /parent_title|descriptions\.title|long_description|bullets|child_variations\.color/.test(k) ? 'Style group' : 'From Shopify';
       }
       const sources: Record<string, string> = {};
-      const keys = new Set([...Object.keys(values), ...Object.keys(v.overrides as any ?? {}), ...Object.keys(p.overrides as any ?? {})]);
+      const keys = new Set([...Object.keys(values), ...Object.keys(v.overrides as any ?? {}), ...Object.keys(pOv)]);
       for (const k of keys) {
         if (k.startsWith('_')) continue;
-        const vov = (v.overrides as any)?.[k], pov = (p.overrides as any)?.[k];
+        const vov = (v.overrides as any)?.[k], pov = pOv[k];
         const ov = vov ?? pov;
         if (ov === NONE) { sources[k] = 'none'; values[k] = ''; sourceText[k] = 'Left empty on purpose'; continue; }
         if (ov !== undefined && ov !== null && ov !== '') {
@@ -163,11 +185,13 @@ export async function buildRows(prods: Product[], vs: Variant[]): Promise<GridRo
         } else if (values[k] !== undefined) sources[k] = 'shopify';
       }
       const myIssues = (built?.issues ?? []).filter((i) => i.scope === scope || i.scope === 'product');
+      const color = fam ? memberColor(p, v, fam.group) : '';
       rows.push({
-        variantId: v.id, productId: p.id, sku: v.sku ?? '', productTitle: p.title, variantTitle: v.title ?? '', options: v.options as any,
+        familyId: fam ? `g${fam.group.id}` : p.id, style: style ? { ...style, color } : null,
+        variantId: v.id, productId: p.id, sku: v.sku ?? '', productTitle: fam ? `${fam.group.name}${color ? ` — ${color}` : ''}` : p.title, variantTitle: v.title ?? '', options: v.options as any,
         image: v.imageUrl || (p.images as string[])[0] || null, productImages: [...new Set([v.imageUrl, ...(p.images as string[])].filter(Boolean) as string[])],
         price: v.price, compareAtPrice: v.compareAtPrice, inventory: v.inventory, barcode: v.barcode, mockBarcode: v.mockBarcode,
-        itemTypeId: p.itemTypeId, itemTypeName: p.itemTypeId ? typeName.get(p.itemTypeId) ?? p.itemTypeId : null,
+        itemTypeId: typeId ?? null, itemTypeName: typeId ? typeName.get(typeId) ?? typeId : null,
         theme, level: theme === 'SA' ? 'SA' : 'VC', listingStatus: v.listingStatus, validationStatus: v.validationStatus, tcin: v.tcin,
         onTarget: !!v.targetProductId, syncEnabled: v.syncEnabled, send: sendEnabled(v), sendAuto: (v.overrides as any)?._send === undefined, values, sources, sourceText,
         errors: myIssues.filter((i) => i.level === 'error').map((i) => i.message), warnings: myIssues.filter((i) => i.level === 'warning').length,
@@ -220,17 +244,38 @@ export async function gridPage(f: GridQuery) {
   const pageSize = Math.min(f.pageSize ?? 25, 200), page = Math.max(1, f.page ?? 1);
   const prods = await db.select().from(schema.products).where(where).orderBy(desc(schema.products.updatedAt), asc(schema.products.id)).limit(pageSize).offset((page - 1) * pageSize);
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.products).where(where);
-  const ids = prods.map((p) => p.id);
+  const all = await withFamilies(prods, f);
+  const ids = all.map((p) => p.id);
   let vs = ids.length ? await db.select().from(schema.variants).where(inArray(schema.variants.productId, ids)) : [];
   if (f.variantIds?.length) vs = vs.filter((v) => f.variantIds!.includes(v.id));
   vs = vs.filter((v) => sizeStateMatch(f.state, v));
-  return { total: n, page, pageSize, rows: await buildRows(prods, vs) };
+  return { total: n, page, pageSize, rows: await buildRows(all, vs) };
+}
+
+/** Add the other colors of every style group on the page (unless the view is narrowed to chosen products/SKUs), lead first. */
+async function withFamilies(prods: Product[], f: GridQuery): Promise<Product[]> {
+  if (!prods.some((p) => p.styleGroupId)) return prods;
+  const out: Product[] = [];
+  const seen = new Set<string>();
+  const narrowed = !!(f.productIds?.length || f.variantIds?.length);
+  for (const p of prods) {
+    if (seen.has(p.id)) continue;
+    if (!p.styleGroupId) { out.push(p); seen.add(p.id); continue; }
+    const fam = await groupOf(p.id);
+    const members = fam ? fam.members : [p];
+    for (const m of members) {
+      if (seen.has(m.id)) continue;
+      if (narrowed && !prods.some((x) => x.id === m.id)) continue;
+      out.push(prods.find((x) => x.id === m.id) ?? m); seen.add(m.id);
+    }
+  }
+  return out;
 }
 
 /** All rows matching a filter (or a list of variants), for sheet downloads and bulk actions. */
 export async function allRows(f: GridQuery, max = 3000) {
   const where = await findProducts(f);
-  const prods = await db.select().from(schema.products).where(where).orderBy(asc(schema.products.title)).limit(max);
+  const prods = await withFamilies(await db.select().from(schema.products).where(where).orderBy(asc(schema.products.title)).limit(max), f);
   const ids = prods.map((p) => p.id);
   let vs = ids.length ? await db.select().from(schema.variants).where(inArray(schema.variants.productId, ids)) : [];
   if (f.variantIds?.length) vs = vs.filter((v) => f.variantIds!.includes(v.id));
@@ -259,14 +304,18 @@ export async function saveCells(cells: CellChange[], opts: { auto?: boolean } = 
   if (!valid.length) return { products: 0, cells: 0 };
   const vIds = [...new Set(valid.map((c) => c.variantId))];
   const touchedVs = await db.select({ id: schema.variants.id, productId: schema.variants.productId }).from(schema.variants).where(inArray(schema.variants.id, vIds));
-  const productOf = new Map(touchedVs.map((v) => [v.id, v.productId]));
+  // style group: every color is saved as ONE family, with the values all sizes share stored on the lead product
+  const leadCache = new Map<string, string>();
+  for (const v of touchedVs) if (!leadCache.has(v.productId)) { const g = await groupOf(v.productId); leadCache.set(v.productId, g ? g.group.lead_product_id : v.productId); }
+  const productOf = new Map(touchedVs.map((v) => [v.id, leadCache.get(v.productId)!]));
   const byProduct = new Map<string, CellChange[]>();
   for (const c of valid) { const pid = productOf.get(c.variantId); if (pid) byProduct.set(pid, [...(byProduct.get(pid) ?? []), c]); }
   let count = 0;
   for (const [pid, list] of byProduct) {
     const p = await db.query.products.findFirst({ where: eq(schema.products.id, pid) });
     if (!p) continue;
-    const vs = await db.select().from(schema.variants).where(eq(schema.variants.productId, pid));
+    const famIds = await familyProductIds(pid);
+    const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, famIds));
     const pov: Record<string, any> = { ...(p.overrides as any) };
     const vov = new Map(vs.map((v) => [v.id, { ...(v.overrides as any) } as Record<string, any>]));
     // "auto" flags: which stored values came from Auto-map (shown with an auto badge until edited)
@@ -310,9 +359,8 @@ export async function saveCells(cells: CellChange[], opts: { auto?: boolean } = 
       const a = [...vAuto.get(v.id)!].filter((k) => o[k] !== undefined);
       if (a.length) o._auto = a; else delete o._auto;
     }
-    const set: any = { overrides: pov };
-    if (itemTypeId !== undefined) set.itemTypeId = itemTypeId;
-    await db.update(schema.products).set(set).where(eq(schema.products.id, pid));
+    await db.update(schema.products).set({ overrides: pov }).where(eq(schema.products.id, pid));
+    if (itemTypeId !== undefined) await db.update(schema.products).set({ itemTypeId }).where(inArray(schema.products.id, famIds)); // one item type for the whole style
     for (const v of vs) {
       const o = vov.get(v.id)!;
       if (JSON.stringify(o) !== JSON.stringify(v.overrides ?? {})) await db.update(schema.variants).set({ overrides: o }).where(eq(schema.variants.id, v.id));
@@ -472,12 +520,14 @@ export async function autoMap(variantIds: string[], opts: { overwrite?: boolean;
   const taxoCache = new Map<string, Awaited<ReturnType<typeof loadTaxo>>>();
   for (const r of rows) {
     const p = prods.find((x) => x.id === r.productId)!;
-    if (!p.itemTypeId) { noType.push(r.sku || r.variantTitle); continue; }
-    if (!taxoCache.has(p.itemTypeId)) taxoCache.set(p.itemTypeId, await loadTaxo(p.itemTypeId));
-    const taxo = taxoCache.get(p.itemTypeId)!;
+    const typeId = p.itemTypeId ?? r.itemTypeId;
+    if (!typeId) { noType.push(r.sku || r.variantTitle); continue; }
+    if (!taxoCache.has(typeId)) taxoCache.set(typeId, await loadTaxo(typeId));
+    const taxo = taxoCache.get(typeId)!;
     const v = vs.find((x) => x.id === r.variantId)!;
     const { sizeOption, colorOption } = detectOptions(p);
-    const color = colorOption ? String((v.options as any)[colorOption] ?? '') : '';
+    const fam = p.styleGroupId ? await groupOf(p.id) : null;
+    const color = fam ? memberColor(p, v, fam.group) : colorOption ? String((v.options as any)[colorOption] ?? '') : '';
     const size = sizeOption ? String((v.options as any)[sizeOption] ?? '') : '';
     const corpus: Corpus = {
       color, size,
