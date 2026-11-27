@@ -33,9 +33,9 @@ export function cleanTitleName(title: string, brand: string, color: string, size
   let t = ` ${title} `;
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (brand) t = t.replace(new RegExp(`\\s${esc(brand)}(?=\\s)`, 'i'), ' ');
-  t = t.replace(/\s(women'?s?|womens|woman'?s|ladies'?|mujer)(?=\s)/i, ' ');
+  t = t.replace(/\s(women['’]?s?|womens|woman['’]?s|ladies['’]?|mujer)(?=\s)/i, ' ');
   for (const x of [size, color]) if (x) t = t.replace(new RegExp(`[\\s\\-–/|,]*${esc(x)}\\s*$`, 'i'), ' ');
-  return t.replace(/\s*[-–|,/]\s*$/, '').replace(/\s+/g, ' ').trim();
+  return t.replace(/\s*[-–|,/]\s*$/, '').replace(/^\s*[-–|,/]\s*/, '').replace(/\s+/g, ' ').trim();
 }
 export function renderTitle(tpl: string, vars: Record<string, string>): string {
   const tok = (k: string) => (vars[k] ?? '').toString().trim();
@@ -174,7 +174,9 @@ function titleVars(c: Ctx): Record<string, string> {
   const ov = (k: string) => { const v = (c.v?.overrides as any)?.[k] ?? (c.p.overrides as any)?.[k]; return v && v !== NONE ? String(Array.isArray(v) ? v[0] : v).split('|')[0].trim() : ''; };
   const chart = parseSizeChart(c.titles.sizeChart);
   // the same brand the Brand field sends (on stage that is the test brand, e.g. Valor Fitness)
-  const brand = (c.stage && c.forceBrand ? c.forceBrand : '') || ov('brands.name') || c.p.vendor || '';
+  const brandFull = (c.stage && c.forceBrand ? c.forceBrand : '') || ov('brands.name') || c.p.vendor || '';
+  // titles use the short brand: "Menina Step | Handcrafted in Spain" → "Menina Step" (the Brand field itself is sent unchanged)
+  const brand = brandFull.split('|')[0].trim() || brandFull;
   const color = ov('child_variations.color') || c.color;
   // size typed / mapped in a Target size field wins over the Shopify option
   const fieldSize = ov('child_variations.size') || c.sizeKeys.map(ov).find(Boolean) || '';
@@ -182,7 +184,7 @@ function titleVars(c: Ctx): Record<string, string> {
   const fromShopify = sizePair(c.size, chart);
   const us = fromField.us || fromShopify.us;
   const eu = fromShopify.eu || fromField.eu || [...chart.entries()].find(([, x]) => x === us)?.[0] || '';
-  return { brand, audience: c.titles.audience, name: cleanTitleName(c.p.title, c.p.vendor ?? brand, c.color, c.size), color, size: fieldSize || c.size, us, eu };
+  return { brand, audience: c.titles.audience, name: cleanTitleName(cleanTitleName(cleanTitleName(c.p.title, brandFull, '', ''), c.p.vendor ?? '', '', ''), brand, c.color, c.size), color, size: fieldSize || c.size, us, eu };
 }
 
 /** Built-in defaults for core Target attributes (used when the rule is "auto"). */
