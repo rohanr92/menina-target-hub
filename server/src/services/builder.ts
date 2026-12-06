@@ -185,6 +185,19 @@ function titleVars(c: Ctx): Record<string, string> {
   return { brand, audience: c.titles.audience, name: cleanTitleName(c.p.title, c.p.vendor ?? brand, c.color, c.size), color, size: fieldSize || c.size, us, eu };
 }
 
+/**
+ * Size title: the title rule writes shoe sizes as "8.5 US / 39 EU". Sizes without a US/EU pair (S, M, XL, XXL, 2T …)
+ * would otherwise be dropped from the title, so they are added at the end: "… Trousers Brown XL".
+ */
+function sizeTitle(tpl: string, c: Ctx): string {
+  const vars = titleVars(c);
+  const t = renderTitle(tpl, vars);
+  const size = (vars.size ?? '').trim();
+  if (!t || !size || vars.us || vars.eu || /\{size\}/.test(tpl)) return t;
+  if (new RegExp(`(^|\\s)${size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(t)) return t;
+  return `${t} ${size}`;
+}
+
 /** Built-in defaults for core Target attributes (used when the rule is "auto"). */
 function autoValue(key: string, c: Ctx): string | undefined {
   const { p, v } = c;
@@ -197,7 +210,7 @@ function autoValue(key: string, c: Ctx): string | undefined {
   }
   switch (key) {
     case 'brands.name': return c.stage && c.forceBrand ? c.forceBrand : p.vendor ?? undefined;
-    case 'descriptions.title': return renderTitle(c.level === 'SA' ? c.titles.standalone : c.titles.child, titleVars(c)) || p.title;
+    case 'descriptions.title': return sizeTitle(c.level === 'SA' ? c.titles.standalone : c.titles.child, c) || p.title;
     case 'descriptions.parent_title': return renderTitle(c.titles.parent, titleVars({ ...c, v: null, size: '', color: '' })) || p.title;
     case 'descriptions.long_description': return descriptionWithoutList(p.descriptionHtml) || stripHtml(p.descriptionHtml);
     case 'barcode.value': {
