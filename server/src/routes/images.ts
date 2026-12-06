@@ -1,18 +1,18 @@
 import type { FastifyInstance } from 'fastify';
 import { imageEditor, pushImages, saveImagePlan } from '../services/images.js';
-import { addProductImageFromUrl, proxyImage, uploadProductImage } from '../services/shopifyMedia.js';
+import { addProductImageFromUrl, proxyImage, uploadProductImages, type UploadFile } from '../services/shopifyMedia.js';
 
 export default async function (app: FastifyInstance) {
   app.get('/api/products/:id/images', async (req) => imageEditor((req.params as any).id));
   app.put('/api/products/:id/images', async (req) => saveImagePlan((req.params as any).id, ((req.body ?? {}) as any).plan));
   app.post('/api/products/:id/images/push', async (req) => pushImages((req.params as any).id, ((req.body ?? {}) as any)));
-  /** Upload one image file (edited in the Image Studio or picked from the computer) to the product in Shopify. ?color= picks the color's product in a style group. */
+  /** Upload image files (several at once, sent to Shopify in parallel) to the product in Shopify. ?color= picks the color's product in a style group. */
   app.post('/api/products/:id/images/upload', async (req) => {
-    const file = await req.file();
-    if (!file) throw Object.assign(new Error('No image file'), { statusCode: 400 });
-    const data = await file.toBuffer();
+    const files: UploadFile[] = [];
+    for await (const part of req.files()) files.push({ filename: part.filename || 'image.jpg', mimeType: part.mimetype, data: await part.toBuffer() });
+    if (!files.length) throw Object.assign(new Error('No image file'), { statusCode: 400 });
     const q = req.query as any;
-    return uploadProductImage((req.params as any).id, { color: q.color ? String(q.color) : undefined, filename: file.filename || 'image.jpg', mimeType: file.mimetype, data });
+    return uploadProductImages((req.params as any).id, files, { color: q.color ? String(q.color) : undefined });
   });
   /** Add an image to the product in Shopify from a web address. */
   app.post('/api/products/:id/images/from-url', async (req) => {

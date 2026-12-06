@@ -56,17 +56,18 @@ export default function ImageStudio({ productId, color, urls, onClose, onFinishe
     const rows = todo.map((r) => ({ name: r.name ?? 'image', state: 'waiting' }));
     setLog(rows);
     const out: StudioResult[] = [];
-    for (let i = 0; i < todo.length; i++) {
-      const r = todo[i];
-      setLog((l) => l.map((x, j) => (j === i ? { ...x, state: 'uploading to Shopify…' } : x)));
+    if (todo.length) {
+      // every image goes up in ONE request; the hub sends them to Shopify in parallel
+      setLog((l) => l.map((x) => ({ ...x, state: 'uploading to Shopify…' })));
       try {
         const form = new FormData();
-        form.append('file', new File([r.blob!], r.name ?? 'image.jpg', { type: r.blob!.type || 'image/jpeg' }));
+        for (const r of todo) form.append('file', new File([r.blob!], r.name ?? 'image.jpg', { type: r.blob!.type || 'image/jpeg' }));
         const res = await api<any>(`/api/products/${productId}/images/upload?color=${encodeURIComponent(color)}`, { method: 'POST', form });
-        out.push({ from: r.key, to: res.url });
-        setLog((l) => l.map((x, j) => (j === i ? { ...x, state: 'done' } : x)));
+        const rs: any[] = res.results ?? [];
+        rs.forEach((x, i) => { if (x.ok && x.url) out.push({ from: todo[i].key, to: x.url }); });
+        setLog((l) => l.map((x, i) => (rs[i]?.ok ? { ...x, state: 'done' } : { ...x, state: 'failed', error: rs[i]?.error ?? 'not uploaded' })));
       } catch (e: any) {
-        setLog((l) => l.map((x, j) => (j === i ? { ...x, state: 'failed', error: e.message ?? String(e) } : x)));
+        setLog((l) => l.map((x) => ({ ...x, state: 'failed', error: e.message ?? String(e) })));
       }
     }
     if (out.length) onFinished(out);

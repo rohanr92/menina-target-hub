@@ -82,12 +82,10 @@ export default function ImagesEditor({ productId }: { productId: string }) {
     const list = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
     const out: StudioResult[] = [];
     const errors: string[] = [];
-    for (const f of list) {
-      try {
-        const form = new FormData(); form.append('file', f);
-        const r = await api<any>(`/api/products/${productId}/images/upload?color=${encodeURIComponent(color)}`, { method: 'POST', form });
-        out.push({ from: null, to: r.url });
-      } catch (e: any) { errors.push(`${f.name}: ${e.message}`); }
+    if (list.length) {
+      const form = new FormData(); for (const f of list) form.append('file', f);
+      const r = await api<any>(`/api/products/${productId}/images/upload?color=${encodeURIComponent(color)}`, { method: 'POST', form });
+      (r.results ?? []).forEach((x: any) => { if (x.ok && x.url) out.push({ from: null, to: x.url }); else errors.push(`${x.name}: ${x.error}`); });
     }
     if (out.length) await applyNew(color, out);
     if (errors.length) throw new Error(`${out.length} uploaded · ${errors.length} failed: ${errors.join('; ')}`);

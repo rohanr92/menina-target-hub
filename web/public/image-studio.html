@@ -8883,17 +8883,21 @@ roInit(); dlInit(); upInit();
   done.onclick=async()=>{
     if(!state.images.length){ post({type:'studio:cancel'}); return; }
     done.disabled=true; cancel.disabled=true;
-    const results=[];
+    const recs=[...state.images], results=new Array(recs.length);
     try{
-      for(let i=0;i<state.images.length;i++){
-        const rec=state.images[i];
-        done.textContent=`Preparing ${i+1}/${state.images.length}…`;
-        const key=keyOf.get(rec._origFile)||null;
-        // untouched photo at the same size: nothing to upload, keep the original
-        if(key && isPristinePassthrough(rec)){ results.push({key,unchanged:true}); continue; }
-        const {blob,name}=await exportBlob(rec);
-        results.push({key,name,blob});
-      }
+      // export 3 images at a time (encoding runs in parallel), keeping the original order
+      let next=0, finished=0;
+      const work=async()=>{
+        while(next<recs.length){
+          const i=next++, rec=recs[i];
+          const key=keyOf.get(rec._origFile)||null;
+          // untouched photo at the same size: nothing to upload, keep the original
+          if(key && isPristinePassthrough(rec)) results[i]={key,unchanged:true};
+          else { const {blob,name}=await exportBlob(rec); results[i]={key,name,blob}; }
+          done.textContent=`Preparing ${++finished}/${recs.length}…`;
+        }
+      };
+      await Promise.all([work(),work(),work()]);
       post({type:'studio:done',results});
       done.textContent='Sent to the hub…';
     }catch(e){
