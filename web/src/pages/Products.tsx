@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, get, post } from '../lib/api';
 import { ago } from '../lib/format';
 import { Btn, Card, Field, Loading, Modal, PageHead, Status, useAction, useLoad } from '../components/ui';
@@ -80,8 +80,8 @@ export default function Products() {
               {items.map((p: any) => (
                 <tr key={p.id} className="click" onClick={() => nav(`/products/${p.id}`)}>
                   <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(p.id)} onChange={() => toggle(p.id)} /></td>
-                  <td>{p.image ? <img className="thumb" src={p.image} alt="" /> : <div className="thumb" />}</td>
-                  <td><strong>{p.title}</strong>{p.style ? <span className="small" title={`Sent to Target in the family “${p.style.name}” (parent ${p.style.parentSku})`} style={{ marginLeft: 6, padding: '1px 6px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>Style: {p.style.name}{p.style.lead ? ' · lead' : ''}</span> : null}<div className="small muted">{p.vendor} · {p.productType} {p.source !== 'shopify' && `· from ${p.source}`}</div></td>
+                  <td><Link to={`/products/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.image ? <img className="thumb" src={p.image} alt="" /> : <div className="thumb" />}</Link></td>
+                  <td><Link to={`/products/${p.id}`} onClick={(e) => e.stopPropagation()} style={{ color: 'inherit', textDecoration: 'none' }}><strong>{p.title}</strong></Link>{p.style ? <span className="small" title={`Sent to Target in the family “${p.style.name}” (parent ${p.style.parentSku})`} style={{ marginLeft: 6, padding: '1px 6px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>Style: {p.style.name}{p.style.lead ? ' · lead' : ''}</span> : null}<div className="small muted">{p.vendor} · {p.productType} {p.source !== 'shopify' && `· from ${p.source}`}</div></td>
                   <td>{p.itemTypeName ?? <span className="warn small">not set</span>}</td>
                   <td>{p.style ? 'Variations: size and color (style)' : p.theme === 'SA' ? 'Stand-alone' : `Variations: ${p.theme}`}</td>
                   <td className="num">{p.variants}</td>

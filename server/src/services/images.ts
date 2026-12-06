@@ -78,7 +78,7 @@ export async function saveImagePlan(productId: string, plan: ImagePlan) {
     const urls = [...new Set((list ?? []).map(String).filter((u) => /^https?:\/\//.test(u)))].slice(0, MAX_ALT + 1);
     if (urls.length) clean[k] = urls;
   }
-  await db.update(schema.products).set({ overrides: { ...((p.overrides as any) ?? {}), _image_plan: clean } }).where(eq(schema.products.id, productId));
+  await db.update(schema.products).set({ overrides: { ...((p.overrides as any) ?? {}), _image_plan: clean } }).where(eq(schema.products.id, p.id)); // p = the lead in a style group
   return { saved: Object.keys(clean).length };
 }
 

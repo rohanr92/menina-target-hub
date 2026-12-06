@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { get, post, put } from '../lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { api, get, post, put } from '../lib/api';
+import ImageStudio, { type StudioResult } from './ImageStudio';
 import { ago } from '../lib/format';
 import { Btn, Card, Loading, useAction, useLoad } from './ui';
 
@@ -11,7 +12,7 @@ const Thumb = ({ url, size = 92, badge, onRemove, selected, ...rest }: { url: st
     <img src={url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
     {badge && <span style={{ position: 'absolute', left: 4, top: 4, background: '#111827', color: '#fff', fontSize: 10, padding: '1px 5px', borderRadius: 4 }}>{badge}</span>}
     {selected && <span style={{ position: 'absolute', right: 4, bottom: 4, width: 20, height: 20, borderRadius: 10, background: '#4f46e5', color: '#fff', fontSize: 12, textAlign: 'center', lineHeight: '20px' }}>✓</span>}
-    {onRemove && <button onClick={onRemove} title="Remove" style={{ position: 'absolute', right: 3, top: 3, width: 20, height: 20, borderRadius: 10, border: 0, background: 'rgba(0,0,0,.6)', color: '#fff', cursor: 'pointer', lineHeight: '18px' }}>×</button>}
+    {onRemove && <button onClick={(e) => { e.stopPropagation(); onRemove(); }} title="Remove" style={{ position: 'absolute', right: 3, top: 3, width: 20, height: 20, borderRadius: 10, border: 0, background: 'rgba(0,0,0,.6)', color: '#fff', cursor: 'pointer', lineHeight: '18px' }}>×</button>}
   </div>
 );
 
@@ -25,6 +26,11 @@ export default function ImagesEditor({ productId }: { productId: string }) {
   const [dirty, setDirty] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [sel, setSel] = useState<string[]>([]); // selected pool images, in click order
+  const [pick, setPick] = useState<Record<string, string[]>>({}); // images picked in a color's order (to edit)
+  const [studio, setStudio] = useState<{ color: string; urls: string[] } | null>(null);
+  const fileFor = useRef<string>('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const planRef = useRef(plan); planRef.current = plan;
 
   useEffect(() => {
     if (!d.data) return;
@@ -56,6 +62,46 @@ export default function ImagesEditor({ productId }: { productId: string }) {
   };
   const addSelected = (color: string) => change((p) => ({ ...p, [color]: [...(p[color] ?? []).filter((u) => !sel.includes(u)), ...sel] }));
   const toggle = (u: string) => setSel((x) => (x.includes(u) ? x.filter((y) => y !== u) : [...x, u]));
+  const togglePick = (color: string, u: string) => setPick((x) => { const l = x[color] ?? []; return { ...x, [color]: l.includes(u) ? l.filter((y) => y !== u) : [...l, u] }; });
+  // put new Shopify images into a color's order (an edited image takes the place of its original) and save
+  const applyNew = async (color: string, res: StudioResult[]) => {
+    const next = { ...planRef.current };
+    let list = [...(next[color] ?? [])];
+    for (const r of res) {
+      const i = r.from ? list.indexOf(r.from) : -1;
+      if (i >= 0) list[i] = r.to; else list.push(r.to);
+    }
+    list = [...new Set(list)];
+    next[color] = list;
+    setPlan(next); setPick((x) => ({ ...x, [color]: [] }));
+    await put(`/api/products/${productId}/images`, { plan: next });
+    setDirty(false);
+    d.reload(); // the new images also appear in the Shopify pool
+  };
+  const addFiles = (color: string, files: FileList | null) => run('add', async () => {
+    const list = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
+    const out: StudioResult[] = [];
+    const errors: string[] = [];
+    for (const f of list) {
+      try {
+        const form = new FormData(); form.append('file', f);
+        const r = await api<any>(`/api/products/${productId}/images/upload?color=${encodeURIComponent(color)}`, { method: 'POST', form });
+        out.push({ from: null, to: r.url });
+      } catch (e: any) { errors.push(`${f.name}: ${e.message}`); }
+    }
+    if (out.length) await applyNew(color, out);
+    if (errors.length) throw new Error(`${out.length} uploaded · ${errors.length} failed: ${errors.join('; ')}`);
+    return out.length;
+  }, (n) => `${n} image(s) uploaded to Shopify and added to the order`);
+  const addUrl = (color: string) => {
+    const url = prompt('Image address (https://…) to add to Shopify and to this color:');
+    if (!url) return;
+    run('add', async () => {
+      const r = await post(`/api/products/${productId}/images/from-url`, { url, color });
+      await applyNew(color, [{ from: null, to: r.url }]);
+      return r;
+    }, 'Image added to Shopify and to the order');
+  };
   const save = () => run('save', () => put(`/api/products/${productId}/images`, { plan }), 'Image plan saved').then(() => { setDirty(false); d.reload(); });
   const send = (only?: string) => run('send', async () => {
     if (dirty) await put(`/api/products/${productId}/images`, { plan });
@@ -68,6 +114,10 @@ export default function ImagesEditor({ productId }: { productId: string }) {
 
   return (
     <div className="stack">
+      <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style={{ display: 'none' }}
+        onChange={(e) => { const files = e.target.files; addFiles(fileFor.current, files).finally(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
+      {studio && <ImageStudio productId={productId} color={studio.color} urls={studio.urls} onClose={() => setStudio(null)}
+        onFinished={(r) => applyNew(studio.color, r)} />}
       <Card title={`Shopify images (${pool.length})`} actions={<>
         <span className="small muted">Click to select several, then drag them (or use “Add selected”)</span>
         {sel.length > 0 && <Btn size="sm" kind="ghost" onClick={() => setSel([])}>Unselect ({sel.length})</Btn>}
@@ -88,12 +138,17 @@ export default function ImagesEditor({ productId }: { productId: string }) {
         return (
           <Card key={c.color} title={<>{c.color === '_all' ? 'All items' : <>{colorOption}: {c.color}</>} <span className="small muted">· {c.skus.length} SKU(s) · <b style={{ color: '#15803d' }}>{c.willGet ?? c.linkedCount} get images</b>{c.skippedSkus?.length ? <> · <span style={{ color: '#b45309' }} title={c.skippedSkus.join('\n')}>{c.skippedSkus.length} skipped (unlisted / Send OFF)</span></> : ''}</span></>}
             actions={<>
+              <Btn size="sm" disabled={!list.length} title="Edit the picked images (or all of them) in the Image Studio; the result is uploaded to Shopify"
+                onClick={() => setStudio({ color: c.color, urls: (pick[c.color] ?? []).filter((u) => list.includes(u)).length ? (pick[c.color] ?? []).filter((u) => list.includes(u)) : list })}>
+                ✎ Edit {(pick[c.color] ?? []).filter((u) => list.includes(u)).length ? `selected (${(pick[c.color] ?? []).filter((u) => list.includes(u)).length})` : 'images'}</Btn>
+              <Btn size="sm" busy={busy === 'add'} title="Upload images from your computer to Shopify and add them to this color" onClick={() => { fileFor.current = c.color; fileInput.current?.click(); }}>＋ Upload</Btn>
+              <Btn size="sm" kind="ghost" busy={busy === 'add'} onClick={() => addUrl(c.color)}>＋ From URL</Btn>
               <Btn size="sm" disabled={!sel.length} onClick={() => { addSelected(c.color); setSel([]); }}>Add selected{sel.length ? ` (${sel.length})` : ''}</Btn>
               <Btn size="sm" kind="ghost" onClick={() => change((p) => ({ ...p, [c.color]: c.suggested }))}>Suggest</Btn>
               <Btn size="sm" kind="ghost" disabled={!list.length} onClick={() => change((p) => ({ ...p, [c.color]: [] }))}>Clear</Btn>
               <Btn size="sm" disabled={!list.length || !(c.willGet ?? c.linkedCount)} busy={busy === 'send'} onClick={() => send(c.color)}>Send this color</Btn>
             </>}>
-            <div className="small muted" style={{ marginBottom: 6 }}>New order (1st = main image). Drag to reorder, × to remove.</div>
+            <div className="small muted" style={{ marginBottom: 6 }}>New order (1st = main image). Drag to reorder, × to remove, click to pick images to edit.{(pick[c.color] ?? []).length > 0 && <> · <a href="#" onClick={(e) => { e.preventDefault(); setPick((x) => ({ ...x, [c.color]: [] })); }}>unpick all</a></>}</div>
             <div
               className="row"
               onDragOver={(e) => { e.preventDefault(); setOver(c.color); }}
@@ -101,7 +156,8 @@ export default function ImagesEditor({ productId }: { productId: string }) {
               onDrop={(e) => { e.preventDefault(); dropInto(c.color, list.length); }}
               style={{ flexWrap: 'wrap', gap: 8, minHeight: 104, padding: 6, borderRadius: 10, border: `2px dashed ${over === c.color ? '#4f46e5' : '#d1d5db'}`, background: over === c.color ? '#eef2ff' : 'transparent' }}>
               {list.map((u, i) => (
-                <Thumb key={u + i} url={u} badge={i === 0 ? 'Main' : String(i + 1)} draggable
+                <Thumb key={u + i} url={u} badge={i === 0 ? 'Main' : String(i + 1)} draggable selected={(pick[c.color] ?? []).includes(u)}
+                  onClick={() => togglePick(c.color, u)}
                   onDragStart={(e) => { e.stopPropagation(); setDrag({ urls: [u], from: c.color, index: i }); }}
                   onDragEnd={() => { setDrag(null); setOver(null); }}
                   onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setOver(c.color); }}
