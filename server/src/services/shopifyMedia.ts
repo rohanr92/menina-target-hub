@@ -1,21 +1,20 @@
-// Upload images to a Shopify product (edited in the Image Studio, or added by hand) and get back their CDN URL.
-// Only ADDS media to the product: nothing in Shopify is deleted or reordered, and nothing is sent to Target here.
-import { eq, inArray } from 'drizzle-orm';
+// Upload images (edited in the Image Studio, or added by hand) to Shopify FILES (Content › Files) and get back their CDN URL.
+// The product's own images in Shopify are never touched. The hub remembers the new images on the product
+// (overrides._hub_images) so they show in the Images tab, and from there they are sent to Target.
+import { eq, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { getActiveEnv, getSync } from '../lib/settings.js';
 import { shopifyGraphql, ShopifyError } from '../shopify/client.js';
-import { reloadProductFromShopify } from './catalog.js';
 import { groupOf, memberColor } from './styleGroups.js';
 
 const STAGED = `mutation StagedImage($input: [StagedUploadInput!]!) {
   stagedUploadsCreate(input: $input) { stagedTargets { url resourceUrl parameters { name value } } userErrors { field message } }
 }`;
-const ADD_MEDIA = `mutation AddProductMedia($product: ProductUpdateInput!, $media: [CreateMediaInput!]) {
-  productUpdate(product: $product, media: $media) { product { id } userErrors { field message } }
+const FILE_CREATE = `mutation CreateImageFiles($files: [FileCreateInput!]!) {
+  fileCreate(files: $files) { files { id fileStatus } userErrors { field message } }
 }`;
-const MEDIA_IDS = `query ProductMediaIds($id: ID!) { product(id: $id) { media(first: 250) { nodes { id } } } }`;
-const MEDIA_STATUS = `query MediaStatus($ids: [ID!]!) {
-  nodes(ids: $ids) { ... on MediaImage { id status image { url } mediaErrors { message } } }
+const FILE_STATUS = `query ImageFileStatus($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on MediaImage { id fileStatus image { url } fileErrors { message } } }
 }`;
 
 const bad = (m: string) => Object.assign(new Error(m), { statusCode: 400 });
@@ -39,52 +38,46 @@ export async function shopifyProductFor(productId: string, color?: string) {
   } else if (g) pid = g.group.lead_product_id;
   const p = await db.query.products.findFirst({ where: eq(schema.products.id, pid) });
   if (!p) throw Object.assign(new Error('Product not found'), { statusCode: 404 });
-  if (p.source !== 'shopify' || !p.sourceId.startsWith('gid://shopify/Product/')) throw bad('This product does not come from Shopify, so images cannot be added there.');
   return p;
 }
 
-// one change at a time per product: the new media is found by comparing the product's media before and after
-const locks = new Map<string, Promise<unknown>>();
-function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const run = (locks.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
-  locks.set(key, run.catch(() => undefined));
-  return run;
-}
+type Created = { ok: true; fileId: string; url: string } | { ok: false; error: string };
 
-type Attached = { ok: true; mediaId: string; url: string } | { ok: false; error: string };
-
-/** Add several images to the product in ONE Shopify call, then wait for all of them at the same time. */
-async function attachAllAndWait(gid: string, sources: string[], alt: string): Promise<Attached[]> {
-  const ids = async () => ((((await shopifyGraphql<any>(MEDIA_IDS, { id: gid }, 'shopify-media')).product?.media?.nodes) ?? []) as any[]).map((n) => String(n.id));
-  const newIds = await serial(gid, async () => {
-    const before = new Set(await ids());
-    const r: any = await shopifyGraphql(ADD_MEDIA, { product: { id: gid }, media: sources.map((originalSource) => ({ originalSource, mediaContentType: 'IMAGE', alt: alt.slice(0, 500) })) }, 'shopify-media');
-    const errs = r.productUpdate?.userErrors ?? [];
-    if (errs.length) throw new ShopifyError('Shopify: ' + errs.map((e: any) => e.message).join('; '));
-    return (await ids()).filter((id) => !before.has(id)); // new media are added at the end, in the order sent
-  });
-  if (newIds.length !== sources.length) throw new ShopifyError(`Shopify added ${newIds.length} of ${sources.length} image(s); reload the images to see them`);
-  // Shopify processes the images in the background; check all of them together until each has its CDN URL
-  const out: (Attached | null)[] = sources.map(() => null);
+/** Create image files in Shopify Files (one call for all), then wait for all of them at the same time. */
+async function createFilesAndWait(sources: string[], alt: string): Promise<Created[]> {
+  const r: any = await shopifyGraphql(FILE_CREATE, { files: sources.map((originalSource) => ({ originalSource, contentType: 'IMAGE', alt: alt.slice(0, 500) })) }, 'shopify-files');
+  const errs = r.fileCreate?.userErrors ?? [];
+  if (errs.length) throw new ShopifyError('Shopify: ' + errs.map((e: any) => e.message).join('; '));
+  const ids: string[] = (r.fileCreate?.files ?? []).map((f: any) => String(f.id));
+  if (ids.length !== sources.length) throw new ShopifyError(`Shopify created ${ids.length} of ${sources.length} file(s)`);
+  // Shopify processes the files in the background; check all of them together until each has its CDN URL
+  const out: (Created | null)[] = sources.map(() => null);
   for (let i = 0; i < 90 && out.some((x) => !x); i++) {
     await new Promise((res) => setTimeout(res, i < 20 ? 700 : 2000));
-    const open = newIds.map((id, k) => (out[k] ? null : id)).filter(Boolean) as string[];
-    const s: any = await shopifyGraphql(MEDIA_STATUS, { ids: open }, 'shopify-media');
+    const open = ids.filter((_, k) => !out[k]);
+    const s: any = await shopifyGraphql(FILE_STATUS, { ids: open }, 'shopify-files');
     for (const m of (s.nodes ?? []) as any[]) {
-      const k = newIds.indexOf(m?.id);
+      const k = ids.indexOf(m?.id);
       if (k < 0) continue;
-      if (m.status === 'FAILED') out[k] = { ok: false, error: 'Shopify could not process the image: ' + (m.mediaErrors ?? []).map((e: any) => e.message).join('; ') };
-      else if (m.status === 'READY' && m.image?.url) out[k] = { ok: true, mediaId: m.id, url: m.image.url };
+      if (m.fileStatus === 'FAILED') out[k] = { ok: false, error: 'Shopify could not process the image: ' + (m.fileErrors ?? []).map((e: any) => e.message).join('; ') };
+      else if (m.fileStatus === 'READY' && m.image?.url) out[k] = { ok: true, fileId: m.id, url: m.image.url };
     }
   }
-  return out.map((x) => x ?? { ok: false, error: 'Shopify is still processing this image. It was added to the product; reload the images in a minute.' });
+  return out.map((x) => x ?? { ok: false, error: 'Shopify is still processing this image. It is in Shopify Files; try again in a minute.' });
+}
+
+/** Remember the new images on the product so the Images tab shows them (atomic: never overwrites other edits). */
+async function rememberHubImages(productId: string, urls: string[]) {
+  if (!urls.length) return;
+  await db.execute(sql`UPDATE products SET overrides = jsonb_set(coalesce(overrides, '{}'::jsonb), '{_hub_images}',
+    coalesce(overrides->'_hub_images', '[]'::jsonb) || ${JSON.stringify(urls)}::jsonb), updated_at = now() WHERE id = ${productId}`);
 }
 
 export type UploadFile = { filename: string; mimeType: string; data: Buffer };
 
 /**
- * Upload image files (edited images or files from the computer) to the product in Shopify, all in parallel:
- * one staged-upload call, parallel file uploads, one productUpdate, then all images are awaited together.
+ * Upload image files (edited images or files from the computer) to Shopify Files, all in parallel:
+ * one staged-upload call, parallel file uploads, one fileCreate, then all images are awaited together.
  * Returns one result per file, in the same order.
  */
 export async function uploadProductImages(productId: string, files: UploadFile[], opts: { color?: string; alt?: string } = {}) {
@@ -118,23 +111,23 @@ export async function uploadProductImages(productId: string, files: UploadFile[]
   }));
   const ready = sent.filter(Boolean) as { i: number; source: string }[];
   if (ready.length) {
-    const att = await attachAllAndWait(p.sourceId, ready.map((x) => x.source), opts.alt ?? p.title);
-    att.forEach((a, k) => { const r = results[ready[k].i]; if (a.ok) { r.ok = true; r.url = a.url; r.mediaId = a.mediaId; } else r.error = a.error; });
-    try { await reloadProductFromShopify(p.id); } catch { /* the images are in Shopify; the pool refreshes on next load */ }
+    const att = await createFilesAndWait(ready.map((x) => x.source), opts.alt ?? p.title);
+    att.forEach((a, k) => { const r = results[ready[k].i]; if (a.ok) { r.ok = true; r.url = a.url; r.mediaId = a.fileId; } else r.error = a.error; });
+    await rememberHubImages(p.id, results.filter((r) => r.ok && r.url).map((r) => r.url!));
   }
   return { productId: p.id, productTitle: p.title, results };
 }
 
-/** Add an image from a web address (https) to the product in Shopify. */
+/** Add an image from a web address (https) to Shopify Files. */
 export async function addProductImageFromUrl(productId: string, opts: { color?: string; url: string; alt?: string }) {
   await assertShopifyWritable();
   const url = String(opts.url ?? '').trim();
   if (!/^https:\/\/\S+$/i.test(url)) throw bad('Paste a full image address starting with https://');
   const p = await shopifyProductFor(productId, opts.color);
-  const [res] = await attachAllAndWait(p.sourceId, [url], opts.alt ?? p.title);
+  const [res] = await createFilesAndWait([url], opts.alt ?? p.title);
   if (!res.ok) throw new ShopifyError(res.error);
-  try { await reloadProductFromShopify(p.id); } catch { /* ignore */ }
-  return { mediaId: res.mediaId, url: res.url, productId: p.id, productTitle: p.title };
+  await rememberHubImages(p.id, [res.url]);
+  return { mediaId: res.fileId, url: res.url, productId: p.id, productTitle: p.title };
 }
 
 /** Image hosts the editor may load through the hub (so the canvas can read the pixels). */

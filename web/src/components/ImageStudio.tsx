@@ -17,7 +17,7 @@ const short = (u: string) => decodeURIComponent(u.split('/').pop()?.split('?')[0
 const SIZE_KEY = 'hub.studio.size';
 
 /**
- * 1) pick the canvas size, 2) edit in the Image Studio (full screen), 3) "Done" uploads each edited image to Shopify.
+ * 1) pick the canvas size, 2) edit in the Image Studio (full screen), 3) "Done" uploads each edited image to Shopify Files (the product's own photos in Shopify are not changed).
  * Nothing goes to Target here: the new images are put in the image order, and you send them with "Send this color".
  */
 export default function ImageStudio({ productId, color, urls, onClose, onFinished }: {
@@ -58,7 +58,7 @@ export default function ImageStudio({ productId, color, urls, onClose, onFinishe
     const out: StudioResult[] = [];
     if (todo.length) {
       // every image goes up in ONE request; the hub sends them to Shopify in parallel
-      setLog((l) => l.map((x) => ({ ...x, state: 'uploading to Shopify…' })));
+      setLog((l) => l.map((x) => ({ ...x, state: 'uploading to Shopify Files…' })));
       try {
         const form = new FormData();
         for (const r of todo) form.append('file', new File([r.blob!], r.name ?? 'image.jpg', { type: r.blob!.type || 'image/jpeg' }));
@@ -84,7 +84,7 @@ export default function ImageStudio({ productId, color, urls, onClose, onFinishe
     return (
       <Modal title={`Edit ${urls.length} image(s) · ${color === '_all' ? 'all items' : color}`} onClose={onClose}>
         <div className="stack">
-          <div className="small muted">Choose the canvas size every image will get. The edited images are uploaded to Shopify and replace the originals in this image order. Nothing is sent to Target until you press “Send”.</div>
+          <div className="small muted">Choose the canvas size every image will get. The edited images are saved in Shopify Files (your product photos in Shopify are not changed) and replace the originals in this image order. Nothing is sent to Target until you press “Send”.</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
             {PRESETS.map((p) => (
               <button key={p.label} type="button" className="btn" onClick={() => setSize(p.photo ? { ...size, photo: true } : { w: p.w, h: p.h, photo: false })}
@@ -117,11 +117,11 @@ export default function ImageStudio({ productId, color, urls, onClose, onFinishe
   if (step === 'upload') {
     const finished = log.every((l) => l.state === 'done' || l.state === 'failed');
     return (
-      <Modal title="Uploading to Shopify" onClose={() => finished && onClose()}>
+      <Modal title="Uploading to Shopify Files" onClose={() => finished && onClose()}>
         <table className="table small"><tbody>
           {log.map((l, i) => <tr key={i}><td>{l.name}</td><td className={l.state === 'failed' ? 'bad' : l.state === 'done' ? 'ok' : 'muted'}>{l.state}{l.error ? ` · ${l.error}` : ''}</td></tr>)}
         </tbody></table>
-        <div className="small muted" style={{ margin: '8px 0' }}>Uploaded images are added to the product in Shopify (the old photos stay there) and put into this color’s image order. Then press “Send this color” to send them to Target.</div>
+        <div className="small muted" style={{ margin: '8px 0' }}>Uploaded images are saved in Shopify Files (Content › Files), not on the product, and put into this color’s image order. Then press “Send this color” to send them to Target.</div>
         <Btn kind="primary" disabled={!finished} onClick={onClose}>{finished ? 'Close' : 'Uploading…'}</Btn>
       </Modal>
     );

@@ -76,7 +76,7 @@ export default function ImagesEditor({ productId }: { productId: string }) {
     setPlan(next); setPick((x) => ({ ...x, [color]: [] }));
     await put(`/api/products/${productId}/images`, { plan: next });
     setDirty(false);
-    d.reload(); // the new images also appear in the Shopify pool
+    d.reload(); // the new images also appear in the image pool
   };
   const addFiles = (color: string, files: FileList | null) => run('add', async () => {
     const list = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
@@ -90,15 +90,15 @@ export default function ImagesEditor({ productId }: { productId: string }) {
     if (out.length) await applyNew(color, out);
     if (errors.length) throw new Error(`${out.length} uploaded · ${errors.length} failed: ${errors.join('; ')}`);
     return out.length;
-  }, (n) => `${n} image(s) uploaded to Shopify and added to the order`);
+  }, (n) => `${n} image(s) saved in Shopify Files and added to the order`);
   const addUrl = (color: string) => {
-    const url = prompt('Image address (https://…) to add to Shopify and to this color:');
+    const url = prompt('Image address (https://…) to save in Shopify Files and add to this color:');
     if (!url) return;
     run('add', async () => {
       const r = await post(`/api/products/${productId}/images/from-url`, { url, color });
       await applyNew(color, [{ from: null, to: r.url }]);
       return r;
-    }, 'Image added to Shopify and to the order');
+    }, 'Image saved in Shopify Files and added to the order');
   };
   const save = () => run('save', () => put(`/api/products/${productId}/images`, { plan }), 'Image plan saved').then(() => { setDirty(false); d.reload(); });
   const send = (only?: string) => run('send', async () => {
@@ -116,14 +116,14 @@ export default function ImagesEditor({ productId }: { productId: string }) {
         onChange={(e) => { const files = e.target.files; addFiles(fileFor.current, files).finally(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
       {studio && <ImageStudio productId={productId} color={studio.color} urls={studio.urls} onClose={() => setStudio(null)}
         onFinished={(r) => applyNew(studio.color, r)} />}
-      <Card title={`Shopify images (${pool.length})`} actions={<>
+      <Card title={`Images (${pool.length})`} actions={<>
         <span className="small muted">Click to select several, then drag them (or use “Add selected”)</span>
         {sel.length > 0 && <Btn size="sm" kind="ghost" onClick={() => setSel([])}>Unselect ({sel.length})</Btn>}
         <Btn size="sm" kind="ghost" onClick={() => setSel(pool)}>Select all</Btn>
         <Btn size="sm" kind="ghost" busy={d.loading} onClick={d.reload}>Reload from Shopify</Btn></>}>
         {d.data.reloadError && <div className="small warn" style={{ marginBottom: 6 }}>Could not reload from Shopify: {d.data.reloadError}</div>}
         <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-          {pool.map((u: string) => <Thumb key={u} url={u} selected={sel.includes(u)} badge={sel.includes(u) ? String(sel.indexOf(u) + 1) : undefined} draggable
+          {pool.map((u: string) => <Thumb key={u} url={u} selected={sel.includes(u)} badge={sel.includes(u) ? String(sel.indexOf(u) + 1) : (d.data.hubImages ?? []).includes(u) ? 'Edited' : undefined} draggable
             onClick={() => toggle(u)}
             onDragStart={() => setDrag({ urls: sel.includes(u) ? sel : [u], from: null, index: -1 })}
             onDragEnd={() => { setDrag(null); setOver(null); }} />)}
@@ -136,10 +136,10 @@ export default function ImagesEditor({ productId }: { productId: string }) {
         return (
           <Card key={c.color} title={<>{c.color === '_all' ? 'All items' : <>{colorOption}: {c.color}</>} <span className="small muted">· {c.skus.length} SKU(s) · <b style={{ color: '#15803d' }}>{c.willGet ?? c.linkedCount} get images</b>{c.skippedSkus?.length ? <> · <span style={{ color: '#b45309' }} title={c.skippedSkus.join('\n')}>{c.skippedSkus.length} skipped (unlisted / Send OFF)</span></> : ''}</span></>}
             actions={<>
-              <Btn size="sm" disabled={!list.length} title="Edit the picked images (or all of them) in the Image Studio; the result is uploaded to Shopify"
+              <Btn size="sm" disabled={!list.length} title="Edit the picked images (or all of them) in the Image Studio; the result is saved in Shopify Files"
                 onClick={() => setStudio({ color: c.color, urls: (pick[c.color] ?? []).filter((u) => list.includes(u)).length ? (pick[c.color] ?? []).filter((u) => list.includes(u)) : list })}>
                 ✎ Edit {(pick[c.color] ?? []).filter((u) => list.includes(u)).length ? `selected (${(pick[c.color] ?? []).filter((u) => list.includes(u)).length})` : 'images'}</Btn>
-              <Btn size="sm" busy={busy === 'add'} title="Upload images from your computer to Shopify and add them to this color" onClick={() => { fileFor.current = c.color; fileInput.current?.click(); }}>＋ Upload</Btn>
+              <Btn size="sm" busy={busy === 'add'} title="Upload images from your computer to Shopify Files and add them to this color" onClick={() => { fileFor.current = c.color; fileInput.current?.click(); }}>＋ Upload</Btn>
               <Btn size="sm" kind="ghost" busy={busy === 'add'} onClick={() => addUrl(c.color)}>＋ From URL</Btn>
               <Btn size="sm" disabled={!sel.length} onClick={() => { addSelected(c.color); setSel([]); }}>Add selected{sel.length ? ` (${sel.length})` : ''}</Btn>
               <Btn size="sm" kind="ghost" onClick={() => change((p) => ({ ...p, [c.color]: c.suggested }))}>Suggest</Btn>

@@ -39,8 +39,10 @@ async function load(productId: string) {
   const { colorOption } = detectOptions(p);
   const memberOf = new Map(members.map((m) => [m.id, m]));
   const colorOf = (v: typeof vs[number]) => (g ? memberColor(memberOf.get(v.productId) ?? p, v, g.group) : colorOption ? String((v.options as any)?.[colorOption] ?? '') : '') || ALL;
-  const memberImages = members.flatMap((m) => (m.images as string[]) ?? []);
-  return { p, vs, colorOption: g ? 'Color' : colorOption, colorOf, members, memberImages, plan: ((p.overrides as any)?._image_plan ?? {}) as ImagePlan };
+  // Shopify product images + images edited/added in the hub (kept in Shopify Files, not on the product)
+  const hubImages = members.flatMap((m) => ((m.overrides as any)?._hub_images as string[]) ?? []);
+  const memberImages = [...members.flatMap((m) => (m.images as string[]) ?? []), ...hubImages];
+  return { p, vs, colorOption: g ? 'Color' : colorOption, colorOf, members, memberImages, hubImages, plan: ((p.overrides as any)?._image_plan ?? {}) as ImagePlan };
 }
 
 /** Everything the image editor needs: Shopify image pool, colors, what Target shows now, saved plan. */
@@ -50,7 +52,7 @@ export async function imageEditor(productId: string) {
   for (const id of await familyProductIds(productId)) {
     try { await reloadProductFromShopify(id); } catch (e: any) { reloadError = e?.message ?? String(e); }
   }
-  const { p, vs, colorOption, colorOf, plan, memberImages } = await load(productId);
+  const { p, vs, colorOption, colorOf, plan, memberImages, hubImages } = await load(productId);
   const pool = [...new Set([...memberImages, ...vs.map((v) => v.imageUrl).filter(Boolean) as string[]])];
   const groups = new Map<string, typeof vs>();
   for (const v of vs) { const c = colorOf(v); groups.set(c, [...(groups.get(c) ?? []), v]); }
@@ -68,7 +70,7 @@ export async function imageEditor(productId: string) {
       plan: plan[color] ?? null, suggested: suggested.length ? suggested : pool.slice(0, 5),
     });
   }
-  return { colorOption, pool, colors, hasParent: !!p.targetParentId, reloadError };
+  return { colorOption, pool, hubImages: [...new Set(hubImages)], colors, hasParent: !!p.targetParentId, reloadError };
 }
 
 export async function saveImagePlan(productId: string, plan: ImagePlan) {
