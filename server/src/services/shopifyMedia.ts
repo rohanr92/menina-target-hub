@@ -11,8 +11,9 @@ const STAGED = `mutation StagedImage($input: [StagedUploadInput!]!) {
   stagedUploadsCreate(input: $input) { stagedTargets { url resourceUrl parameters { name value } } userErrors { field message } }
 }`;
 const ADD_MEDIA = `mutation AddProductMedia($product: ProductUpdateInput!, $media: [CreateMediaInput!]) {
-  productUpdate(product: $product, media: $media) { product { id media(last: 5) { nodes { id } } } userErrors { field message } }
+  productUpdate(product: $product, media: $media) { product { id } userErrors { field message } }
 }`;
+const MEDIA_IDS = `query ProductMediaIds($id: ID!) { product(id: $id) { media(first: 250) { nodes { id } } } }`;
 const MEDIA_STATUS = `query MediaStatus($ids: [ID!]!) {
   nodes(ids: $ids) { ... on MediaImage { id status image { url } mediaErrors { message } } }
 }`;
@@ -43,11 +44,13 @@ export async function shopifyProductFor(productId: string, color?: string) {
 }
 
 async function attachAndWait(gid: string, originalSource: string, alt: string) {
+  // remember which media the product already has, so the new one can be found afterwards
+  const ids = async () => new Set<string>((((await shopifyGraphql<any>(MEDIA_IDS, { id: gid }, 'shopify-media')).product?.media?.nodes) ?? []).map((n: any) => n.id));
+  const before = await ids();
   const r: any = await shopifyGraphql(ADD_MEDIA, { product: { id: gid }, media: [{ originalSource, mediaContentType: 'IMAGE', alt: alt.slice(0, 500) }] }, 'shopify-media');
   const errs = r.productUpdate?.userErrors ?? [];
   if (errs.length) throw new ShopifyError('Shopify: ' + errs.map((e: any) => e.message).join('; '));
-  const nodes = r.productUpdate?.product?.media?.nodes ?? [];
-  const mediaId = nodes[nodes.length - 1]?.id; // new media is added at the end
+  const mediaId = [...(await ids())].find((id) => !before.has(id));
   if (!mediaId) throw new ShopifyError('Shopify did not return the new image');
   // Shopify processes the image in the background; wait until it has its CDN URL
   for (let i = 0; i < 40; i++) {
