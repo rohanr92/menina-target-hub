@@ -192,7 +192,10 @@ function titleVars(c: Ctx): Record<string, string> {
 function sizeTitle(tpl: string, c: Ctx): string {
   const vars = titleVars(c);
   const t = renderTitle(tpl, vars);
-  const size = (vars.size ?? '').trim();
+  // the Size column (child_variations.size: your value, else the Shopify size option) — never "Product Size",
+  // which is Target's fixed list (Small, X Large …)
+  const sv = (c.v?.overrides as any)?.['child_variations.size'];
+  const size = String((sv && sv !== NONE ? (Array.isArray(sv) ? sv[0] : sv) : '') || c.size || '').split('|')[0].trim();
   if (!t || !size || vars.us || vars.eu || /\{size\}/.test(tpl)) return t;
   if (new RegExp(`(^|\\s)${size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(t)) return t;
   return `${t} ${size}`;
