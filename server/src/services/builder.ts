@@ -464,7 +464,23 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
         (result.trace[ch.sku || ch.variantId] ??= []).push({ key: 'variation.theme', value: themeVal, source: 'Parent theme (sizes need it)' });
       }
     }
-    const parentFields = [...parentBase.filter((f) => f.name !== 'variation.theme'), { name: 'variation.theme', value: themeVal }, ...(pc.strict ? [] : common)];
+    // Required attributes Target also checks on the parent (e.g. "Footwear lining material 1"): when the colors
+    // differ (Black = Suede lining, Chestnut = Leather) no value is common, so the parent would go out without it and
+    // Target rejects the parent. Use the lead color's value for the parent (the parent is never sold itself).
+    const fromLead: Field[] = [];
+    if (!pc.strict) {
+      const have = new Set([...parentBase, ...common].map((f) => f.name));
+      const leadKids = children.filter((ch) => (vs.find((x) => x.id === ch.variantId)?.productId ?? p.id) === p.id);
+      for (const a of contentAttrs.filter((x) => x.required)) {
+        const key = attrKey(a);
+        if (have.has(key) || NEVER_ON_PARENT.some((re) => re.test(key)) || /color|size|image|barcode|package|dimension|weight|title/i.test(`${a.name} ${key}`)) continue;
+        const src = [...leadKids, ...children].find((ch) => ch.payload.fields.some((f) => f.name === key && f.value));
+        if (!src) continue;
+        fromLead.push(...src.payload.fields.filter((f) => f.name === key));
+        (result.trace.parent ??= []).push({ key, value: src.payload.fields.filter((f) => f.name === key).map((f) => f.value).join('|'), source: `Required on the parent; colors differ, so taken from ${src.sku}` });
+      }
+    }
+    const parentFields = [...parentBase.filter((f) => f.name !== 'variation.theme'), { name: 'variation.theme', value: themeVal }, ...(pc.strict ? [] : common), ...fromLead];
     const commonKeys = new Set(common.map((f) => f.name));
     const firstTrace = result.trace[children[0]?.sku || children[0]?.variantId || ''] ?? [];
     result.trace.parent = [

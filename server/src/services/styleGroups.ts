@@ -89,7 +89,15 @@ function colorLabelOf(p: Product, vs: Variant[], name: string): string {
   const { colorOption } = optsOf(p);
   const vals = colorOption ? [...new Set(vs.map((v) => String((v.options as any)?.[colorOption] ?? '').trim()).filter(Boolean))] : [];
   if (vals.length === 1) return vals[0];
-  const extra = p.title.replace(new RegExp(esc(name), 'i'), '').replace(/^[\s\-–—/|,]+|[\s\-–—/|,]+$/g, '').trim();
+  const trim = (x: string) => x.replace(/^[\s\-–—/|,]+|[\s\-–—/|,]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+  let extra = trim(p.title.replace(new RegExp(esc(name), 'i'), ''));
+  // the title does not contain the whole style name ("Adriana Brown Suede" vs "Adriana Chelsea Boot"):
+  // drop the style-name words instead, so the color is "Brown Suede", not "Adriana Brown Suede"
+  if (extra && extra.toLowerCase() === p.title.trim().toLowerCase()) {
+    const words = new Set(name.toLowerCase().split(/\s+/).filter((w) => w.length > 2));
+    const left = trim(p.title.split(/\s+/).filter((w) => !words.has(w.toLowerCase())).join(' '));
+    if (left) extra = left;
+  }
   return extra || vals.join(' / ');
 }
 
