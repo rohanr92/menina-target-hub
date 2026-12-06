@@ -52,6 +52,25 @@ const SECTION_ORDER: Section[] = ['listing', 'variation', 'required', 'images', 
 function numIn(key: string, re: RegExp) { const m = key.match(re); return m ? Number(m[1]) : 0; }
 
 // ---------------------------------------------------------------- columns
+/** Columns for several item types at once (union; required if required in any of them). */
+export async function gridColumnsFor(itemTypeIds: string[]): Promise<GridColumn[]> {
+  if (itemTypeIds.length <= 1) return gridColumns(itemTypeIds[0] ?? null);
+  const lists = await Promise.all(itemTypeIds.slice(0, 10).map((id) => gridColumns(id)));
+  const merged = new Map<string, GridColumn>();
+  for (const list of lists) for (const c of list) {
+    const had = merged.get(c.key);
+    if (!had) merged.set(c.key, { ...c });
+    else if (c.required && !had.required) merged.set(c.key, { ...had, required: true, section: c.section });
+  }
+  const order = lists[0].map((c) => c.key);
+  return [...merged.values()].sort((a, b) => {
+    const s = SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section);
+    if (s) return s;
+    const ia = order.indexOf(a.key), ib = order.indexOf(b.key);
+    return (ia < 0 ? 1e6 : ia) - (ib < 0 ? 1e6 : ib) || a.name.localeCompare(b.name);
+  });
+}
+
 export async function gridColumns(itemTypeId?: string | null): Promise<GridColumn[]> {
   const cols = new Map<string, GridColumn>();
   if (itemTypeId) {

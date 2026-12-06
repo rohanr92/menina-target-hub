@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { saveItemTypes } from '../services/taxonomy.js';
-import { allRows, autoMap, categorySetupStatus, startCategorySetup, buildRows, exportSheet, gridColumns, gridPage, gridTabs, importSheet, saveCells, type GridQuery } from '../services/grid.js';
+import { allRows, autoMap, categorySetupStatus, startCategorySetup, buildRows, exportSheet, gridColumns, gridColumnsFor, gridPage, gridTabs, importSheet, saveCells, type GridQuery } from '../services/grid.js';
 
 const bad = (msg: string, code = 400) => Object.assign(new Error(msg), { statusCode: code });
 const list = (x: any) => (Array.isArray(x) ? x : typeof x === 'string' && x ? x.split(',') : []).map((s: string) => s.trim()).filter(Boolean);
@@ -44,8 +44,15 @@ export default async function (app: FastifyInstance) {
   app.get('/api/grid/columns', async (req) => gridColumns((req.query as any).itemTypeId || null));
   app.get('/api/grid', async (req) => {
     const f = query(req.query);
-    const [page, columns] = await Promise.all([gridPage(f), gridColumns(f.itemTypeId && f.itemTypeId !== 'none' ? f.itemTypeId : null)]);
-    return { ...page, columns };
+    if (f.itemTypeId && f.itemTypeId !== 'none') {
+      const [page, columns] = await Promise.all([gridPage(f), gridColumns(f.itemTypeId)]);
+      return { ...page, columns };
+    }
+    // "Chosen products" / mixed view: show the fields of the item types of the products on the page
+    // (before, only the basic fields showed, so a product's missing required attributes had no column)
+    const page = await gridPage(f);
+    const typeIds = [...new Set(page.rows.map((r: any) => r.itemTypeId).filter(Boolean))] as string[];
+    return { ...page, columns: await gridColumnsFor(f.itemTypeId === 'none' ? [] : typeIds) };
   });
 
   /** One SKU with every value, where it comes from, images and problems. */
