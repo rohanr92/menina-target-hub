@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, get, post, put } from '../lib/api';
 import ImageStudio, { type StudioResult } from './ImageStudio';
+import UploadProgress, { type UploadItem } from './UploadProgress';
 import { ago } from '../lib/format';
 import { Btn, Card, Loading, useAction, useLoad } from './ui';
 
@@ -28,6 +29,7 @@ export default function ImagesEditor({ productId }: { productId: string }) {
   const [sel, setSel] = useState<string[]>([]); // selected pool images, in click order
   const [pick, setPick] = useState<Record<string, string[]>>({}); // images picked in a color's order (to edit)
   const [studio, setStudio] = useState<{ color: string; urls: string[] } | null>(null);
+  const [uploading, setUploading] = useState<{ color: string; items: UploadItem[] } | null>(null);
   const fileFor = useRef<string>('');
   const fileInput = useRef<HTMLInputElement>(null);
   const planRef = useRef(plan); planRef.current = plan;
@@ -78,19 +80,10 @@ export default function ImagesEditor({ productId }: { productId: string }) {
     setDirty(false);
     d.reload(); // the new images also appear in the image pool
   };
-  const addFiles = (color: string, files: FileList | null) => run('add', async () => {
-    const list = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
-    const out: StudioResult[] = [];
-    const errors: string[] = [];
-    if (list.length) {
-      const form = new FormData(); for (const f of list) form.append('file', f);
-      const r = await api<any>(`/api/products/${productId}/images/upload?color=${encodeURIComponent(color)}`, { method: 'POST', form });
-      (r.results ?? []).forEach((x: any) => { if (x.ok && x.url) out.push({ from: null, to: x.url }); else errors.push(`${x.name}: ${x.error}`); });
-    }
-    if (out.length) await applyNew(color, out);
-    if (errors.length) throw new Error(`${out.length} uploaded · ${errors.length} failed: ${errors.join('; ')}`);
-    return out.length;
-  }, (n) => `${n} image(s) saved in Shopify Files and added to the order`);
+  const addFiles = (color: string, files: FileList | null) => {
+    const items = [...(files ?? [])].filter((f) => f.type.startsWith('image/')).map((f) => ({ name: f.name, blob: f as Blob }));
+    if (items.length) setUploading({ color, items });
+  };
   const addUrl = (color: string) => {
     const url = prompt('Image address (https://…) to save in Shopify Files and add to this color:');
     if (!url) return;
@@ -113,7 +106,10 @@ export default function ImagesEditor({ productId }: { productId: string }) {
   return (
     <div className="stack">
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style={{ display: 'none' }}
-        onChange={(e) => { const files = e.target.files; addFiles(fileFor.current, files).finally(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
+        onChange={(e) => { addFiles(fileFor.current, e.target.files); e.target.value = ''; }} />
+      {uploading && <UploadProgress url={`/api/products/${productId}/images/upload?color=${encodeURIComponent(uploading.color)}`} items={uploading.items}
+        onClose={() => setUploading(null)}
+        onDone={(rs) => { const ok = rs.filter((r) => r.ok && r.url).map((r) => ({ from: null, to: r.url! })); if (ok.length) applyNew(uploading.color, ok); }} />}
       {studio && <ImageStudio productId={productId} color={studio.color} urls={studio.urls} onClose={() => setStudio(null)}
         onFinished={(r) => applyNew(studio.color, r)} />}
       <Card title={`Images (${pool.length})`} actions={<>

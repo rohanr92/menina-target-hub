@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api';
 import { Btn, Field, Modal } from './ui';
+import UploadProgress, { type UploadItem } from './UploadProgress';
 
 /** One finished image: `from` = the image it replaces (its URL), or null for an image added in the studio. */
 export type StudioResult = { from: string | null; to: string };
@@ -27,7 +27,7 @@ export default function ImageStudio({ productId, color, urls, onClose, onFinishe
   const [step, setStep] = useState<'size' | 'edit' | 'upload'>('size');
   const [size, setSize] = useState<{ w: number; h: number; photo: boolean }>(saved ?? { w: 800, h: 1000, photo: false });
   const [format, setFormat] = useState<'jpeg' | 'png'>(saved?.format ?? 'jpeg');
-  const [log, setLog] = useState<{ name: string; state: string; error?: string }[]>([]);
+  const [pending, setPending] = useState<{ keys: (string | null)[]; items: UploadItem[] } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
 
   // messages from the studio
@@ -50,28 +50,11 @@ export default function ImageStudio({ productId, color, urls, onClose, onFinishe
     return () => window.removeEventListener('message', onMsg);
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const upload = async (results: { key: string | null; name?: string; blob?: Blob; unchanged?: boolean }[]) => {
-    setStep('upload');
+  const upload = (results: { key: string | null; name?: string; blob?: Blob; unchanged?: boolean }[]) => {
     const todo = results.filter((r) => !r.unchanged && r.blob);
-    const rows = todo.map((r) => ({ name: r.name ?? 'image', state: 'waiting' }));
-    setLog(rows);
-    const out: StudioResult[] = [];
-    if (todo.length) {
-      // every image goes up in ONE request; the hub sends them to Shopify in parallel
-      setLog((l) => l.map((x) => ({ ...x, state: 'uploading to Shopify Files…' })));
-      try {
-        const form = new FormData();
-        for (const r of todo) form.append('file', new File([r.blob!], r.name ?? 'image.jpg', { type: r.blob!.type || 'image/jpeg' }));
-        const res = await api<any>(`/api/products/${productId}/images/upload?color=${encodeURIComponent(color)}`, { method: 'POST', form });
-        const rs: any[] = res.results ?? [];
-        rs.forEach((x, i) => { if (x.ok && x.url) out.push({ from: todo[i].key, to: x.url }); });
-        setLog((l) => l.map((x, i) => (rs[i]?.ok ? { ...x, state: 'done' } : { ...x, state: 'failed', error: rs[i]?.error ?? 'not uploaded' })));
-      } catch (e: any) {
-        setLog((l) => l.map((x) => ({ ...x, state: 'failed', error: e.message ?? String(e) })));
-      }
-    }
-    if (out.length) onFinished(out);
-    if (!todo.length) { onClose(); return; }
+    if (!todo.length) { onClose(); return; } // nothing was changed
+    setPending({ keys: todo.map((r) => r.key), items: todo.map((r) => ({ name: r.name ?? 'image.jpg', blob: r.blob! })) });
+    setStep('upload');
   };
 
   const start = () => {
@@ -114,16 +97,14 @@ export default function ImageStudio({ productId, color, urls, onClose, onFinishe
     );
   }
 
-  if (step === 'upload') {
-    const finished = log.every((l) => l.state === 'done' || l.state === 'failed');
+  if (step === 'upload' && pending) {
     return (
-      <Modal title="Uploading to Shopify Files" onClose={() => finished && onClose()}>
-        <table className="table small"><tbody>
-          {log.map((l, i) => <tr key={i}><td>{l.name}</td><td className={l.state === 'failed' ? 'bad' : l.state === 'done' ? 'ok' : 'muted'}>{l.state}{l.error ? ` · ${l.error}` : ''}</td></tr>)}
-        </tbody></table>
-        <div className="small muted" style={{ margin: '8px 0' }}>Uploaded images are saved in Shopify Files (Content › Files), not on the product, and put into this color’s image order. Then press “Send this color” to send them to Target.</div>
-        <Btn kind="primary" disabled={!finished} onClick={onClose}>{finished ? 'Close' : 'Uploading…'}</Btn>
-      </Modal>
+      <UploadProgress url={`/api/products/${productId}/images/upload?color=${encodeURIComponent(color)}`} items={pending.items} onClose={onClose}
+        onDone={(rs) => {
+          const out: StudioResult[] = [];
+          rs.forEach((r, k) => { if (r.ok && r.url) out.push({ from: pending.keys[k], to: r.url }); });
+          if (out.length) onFinished(out);
+        }} />
     );
   }
 
