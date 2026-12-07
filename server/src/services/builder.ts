@@ -130,6 +130,8 @@ interface Ctx {
   strict?: boolean;
   /** Suggestion mode: ignore every saved value and Target copy, build only from Shopify + mapping. */
   fresh?: boolean;
+  /** Images come from the Images tab plan (your chosen order), not from all Shopify images. */
+  fromPlan?: boolean;
   /** Style group name: always the parent title of the family (set in Style groups). */
   groupName?: string;
   /** Parent fields as Target has them (to tell Target's parent data apart from your own product edits). */
@@ -243,7 +245,7 @@ function autoValue(key: string, c: Ctx): string | undefined {
       if (c.stage && c.useMock && v.mockBarcode) return v.mockBarcode;
       return v.barcode ?? undefined;
     }
-    case 'digital_assets.images.primary_image_url': return (c.level !== 'VAP' && v?.imageUrl) || c.images[0];
+    case 'digital_assets.images.primary_image_url': return (c.level !== 'VAP' && !c.fromPlan && v?.imageUrl) || c.images[0];
     case 'digital_assets.images.parent_image_url': return c.images[0];
     case 'package_dimensions.measurements.weight': return v?.weightLb ? v.weightLb.toFixed(2) : undefined;
     case 'child_variations.size': return (c.size && (c.sizeValues?.[c.size] ?? c.sizeValues?.[c.size.replace(',', '.')])) || c.size || undefined;
@@ -447,16 +449,27 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
     // every title in the family is made from the style name (+ the color and size of each child)
     return v ? { ...base, ...shared, title: g.name } as Product : { ...p, ...shared, title: g.name } as Product;
   };
+  // Images tab: the image order you chose per color (saved on the product / style lead) is what gets sent,
+  // so "Send update" never replaces your chosen images with all Shopify images.
+  const imagePlan: Record<string, string[]> = opts.fresh ? {} : ((p.overrides as any)?._image_plan ?? {});
+  const planFor = (color: string): string[] | null => {
+    const l = imagePlan[color] ?? imagePlan['_all'];
+    return Array.isArray(l) && l.length ? l : null;
+  };
+  const firstPlan = Object.values(imagePlan).find((l) => Array.isArray(l) && l.length) ?? null;
   const ctxFor = (v: Variant | null, level: Ctx['level']): Ctx => {
     const pp = groupProductFor(v);
     const member = v ? memberById.get(v.productId) ?? p : p;
+    const color = v ? (grp ? memberColor(member, v, grp.group) : colorOption ? String((v.options as any)[colorOption] ?? '') : '') : '';
+    const planned = v ? planFor(color) : firstPlan;
     return {
+      fromPlan: !!planned,
       strict: strictFor(v, level), parentOnTarget, fresh: !!opts.fresh, groupName: grp?.group.name,
       p: pp, v, vs, level, theme, itemTypeName: itemType.name, stage, forceBrand: sync.stage.forceBrand,
-      images: grp ? [...new Set((member.images as string[]) ?? [])] : images,
+      images: planned ? [...new Set(planned)] : grp ? [...new Set((member.images as string[]) ?? [])] : images,
       useMock: sync.stage.useMockBarcodes, titles: sync.titles, sizeValues: sync.sizeValues ?? {}, sizeKeys,
       size: v ? (grp ? memberSize(member, v) : sizeOption ? String((v.options as any)[sizeOption] ?? '') : '') : '',
-      color: v ? (grp ? memberColor(member, v, grp.group) : colorOption ? String((v.options as any)[colorOption] ?? '') : '') : '',
+      color,
     };
   };
 
