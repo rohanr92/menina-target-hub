@@ -10,7 +10,7 @@ import { descriptionWithoutList, fillTemplate, hasHtml, normalize, stripHtml, wo
 import { groupOf, memberColor, memberSize, parentSkuUsedBy } from './styleGroups.js';
 
 export type Theme = 'SA' | 'size' | 'color' | 'size and color';
-export type SyncTitles = { child: string; standalone: string; parent: string; audience: string; sizeChart: string };
+export type SyncTitles = { child: string; standalone: string; parent: string; audience: string; sizeChart: string; sizeRule?: boolean; sizeRuleSince?: string };
 
 // ---------------- titles: "{brand} Women's {name} {color} {us} US / {eu} EU" ----------------
 export function parseSizeChart(chart: string): Map<string, string> {
@@ -21,10 +21,11 @@ export function parseSizeChart(chart: string): Map<string, string> {
   }
   return m;
 }
-export function sizePair(size: string, chart: Map<string, string>): { us: string; eu: string } {
+export function sizePair(size: string, chart: Map<string, string>, ranges = false): { us: string; eu: string } {
   const n = (size || '').replace(',', '.').match(/\d+(\.\d+)?/)?.[0];
   if (!n) return { us: '', eu: '' };
   if (Number(n) >= 30) return { eu: n, us: chart.get(n) ?? '' };
+  if (!ranges) return { us: n, eu: [...chart.entries()].find(([, us]) => us === n)?.[0] ?? '' }; // classic: exact chart entry only
   // a US size: exact chart entry first ("34=4.5"), else the EU whose US range contains it ("36=5 - 5.5" for 5 or 5.5)
   const num = Number(n);
   const ends = (us: string) => (us.match(/\d+(\.\d+)?/g) ?? []).map(Number);
@@ -182,12 +183,14 @@ function titleVars(c: Ctx): Record<string, string> {
   const color = ov('child_variations.color') || c.color;
   // size typed / mapped in a Target size field wins over the Shopify option
   const fieldSize = ov('child_variations.size') || c.sizeKeys.map(ov).find(Boolean) || '';
-  const fromField = fieldSize ? sizePair(fieldSize, chart) : { us: '', eu: '' };
-  const fromShopify = sizePair(c.size, chart);
-  // the Size you put wins: its US goes in the title and its EU comes from the size chart; the Shopify size is used
-  // only when you did not put one (so a typed "5" is never paired with another size's EU)
+  const neu = useNewSizeRule(c);
+  const fromField = fieldSize ? sizePair(fieldSize, chart, neu) : { us: '', eu: '' };
+  const fromShopify = sizePair(c.size, chart, neu);
   const us = fromField.us || fromShopify.us;
-  const eu = fieldSize ? (fromField.eu || (fromField.us ? '' : fromShopify.eu)) : (fromShopify.eu || sizePair(us, chart).eu);
+  const eu = !neu
+    ? fromShopify.eu || fromField.eu || [...chart.entries()].find(([, x]) => x === us)?.[0] || '' // classic rule (unchanged)
+    // new rule: the Size you put wins; its EU comes from the chart (ranges too); Shopify's size only when you put none
+    : fieldSize ? (fromField.eu || (fromField.us ? '' : fromShopify.eu)) : (fromShopify.eu || sizePair(us, chart, true).eu);
   return { brand, audience: c.titles.audience, name: cleanTitleName(c.p.title, c.p.vendor ?? brand, c.color, c.size), color, size: fieldSize || c.size, us, eu };
 }
 
@@ -195,9 +198,22 @@ function titleVars(c: Ctx): Record<string, string> {
  * Size title: the title rule writes shoe sizes as "8.5 US / 39 EU". Sizes without a US/EU pair (S, M, XL, XXL, 2T …)
  * would otherwise be dropped from the title, so they are added at the end: "… Trousers Brown XL".
  */
+/**
+ * New size rule (Settings › Product titles): on, and the product came into the hub on/after the start date.
+ * Products before that date keep the classic title rule exactly as it was.
+ */
+function useNewSizeRule(c: Ctx): boolean {
+  if (!c.titles.sizeRule) return false;
+  const since = c.titles.sizeRuleSince ? new Date(c.titles.sizeRuleSince) : null;
+  if (!since || isNaN(+since)) return true;
+  const created = (c.p as any).createdAt ? new Date((c.p as any).createdAt) : null;
+  return !!created && created >= since;
+}
+
 function sizeTitle(tpl: string, c: Ctx): string {
   const vars = titleVars(c);
   const t = renderTitle(tpl, vars);
+  if (!useNewSizeRule(c)) return t; // classic rule: exactly as before
   // the Size column (child_variations.size: your value, else the Shopify size option) — never "Product Size",
   // which is Target's fixed list (Small, X Large …)
   const sv = (c.v?.overrides as any)?.['child_variations.size'];

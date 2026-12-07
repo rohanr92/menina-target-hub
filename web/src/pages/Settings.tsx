@@ -267,7 +267,24 @@ function SyncForm({ s, reload }: { s: any; reload: () => void }) {
           <Field label="Parent (VAP) title"><input value={f.titles.parent} onChange={(e) => set('titles.parent', e.target.value)} /></Field>
           <div className="grid2">
             <Field label="Audience word"><input value={f.titles.audience} onChange={(e) => set('titles.audience', e.target.value)} /></Field>
-            <Field label="EU → US size chart" hint="EU=US, separated by commas"><input value={f.titles.sizeChart} onChange={(e) => set('titles.sizeChart', e.target.value)} /></Field>
+            <Field label="EU → US size chart" hint="EU=US, separated by commas. A US range is fine: 36=5 - 5.5"><input value={f.titles.sizeChart} onChange={(e) => set('titles.sizeChart', e.target.value)} /></Field>
+          </div>
+          <div className="stack" style={{ gap: 6, padding: 12, border: '1px solid #e5e7eb', borderRadius: 10 }}>
+            <label className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <input type="checkbox" checked={!!f.titles.sizeRule}
+                onChange={(e) => { set('titles.sizeRule', e.target.checked); if (e.target.checked && !f.titles.sizeRuleSince) set('titles.sizeRuleSince', new Date().toISOString().slice(0, 10)); }} />
+              <b>New size rule: title size from the Size column</b>
+            </label>
+            <div className="small muted">
+              On: the size you put in the <b>Size</b> column goes in the title (US sizes get their EU from the chart, also ranges like 36=5 - 5.5 → "5 US / 36 EU");
+              sizes without a US/EU pair are added as they are ("… XL"). <b>Product Size</b> is never used for the title.
+              Off: the classic rule, exactly as before.
+            </div>
+            {f.titles.sizeRule && (
+              <Field label="Only products added to the hub on or after" hint="Products imported before this date keep the classic rule, so their titles do not change. Clear it to use the new rule for every product.">
+                <input type="date" value={f.titles.sizeRuleSince ?? ''} onChange={(e) => set('titles.sizeRuleSince', e.target.value)} style={{ maxWidth: 200 }} />
+              </Field>
+            )}
           </div>
           <div className="row">
             <Btn size="sm" busy={busy === 'learn'} onClick={() => run('learn', async () => {

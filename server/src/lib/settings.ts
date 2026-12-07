@@ -75,7 +75,13 @@ export interface SyncSettings {
   carrierMap: Record<string, string>; // shopify tracking company (lowercase) -> Target shipping_method
   parentSkuPattern: string; // template for VAP external_id
   /** Target title rules. Tokens: {brand} {audience} {name} {color} {size} {us} {eu}; [ … ] = left out when a token inside is empty */
-  titles: { child: string; standalone: string; parent: string; audience: string; sizeChart: string };
+  titles: {
+    child: string; standalone: string; parent: string; audience: string; sizeChart: string;
+    /** New size rule: title size from the Size column (US sizes use chart ranges, letter sizes S/M/XL are added). */
+    sizeRule?: boolean;
+    /** Only products that came into the hub on/after this date (YYYY-MM-DD) use the new rule; older ones keep the classic rule. */
+    sizeRuleSince?: string;
+  };
   /** Shopify size value -> value sent as child_variations.size (learned from your existing Target items) */
   sizeValues: Record<string, string>;
 }
@@ -111,6 +117,8 @@ export const defaultSync: SyncSettings = {
     parent: '{brand} {audience} {name}',
     audience: "Women's",
     sizeChart: '34=4, 35=5, 36=6, 37=7, 38=8, 39=9, 40=10, 41=11, 42=12, 43=13',
+    sizeRule: false,
+    sizeRuleSince: '',
   },
 };
 
