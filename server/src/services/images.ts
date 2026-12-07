@@ -5,6 +5,7 @@ import { detectOptions } from './builder.js';
 import { reloadProductFromShopify } from './catalog.js';
 import { familyProductIds, groupOf, memberColor } from './styleGroups.js';
 import { storeTargetProduct } from './targetCatalog.js';
+import { getActiveEnv } from '../lib/settings.js';
 import { effectiveListing, sendEnabled } from './listing.js';
 
 /**
@@ -141,4 +142,26 @@ export async function pushImages(productId: string, opts: { colors?: string[] } 
   }
   const failed = results.filter((r) => r.action === 'failed');
   return { ok: !failed.length, sent: results.filter((r) => r.action === 'images sent').length, failed: failed.length, results };
+}
+
+/**
+ * "Get images from Target": read each size (and the parent) fresh from Target, so "Now on Target" shows what
+ * Target has right now. Read-only: nothing is sent to Target.
+ */
+export async function refreshFromTarget(productId: string, opts: { colors?: string[] } = {}) {
+  const { p, vs, colorOf } = await load(productId);
+  const env = await getActiveEnv();
+  const ids: string[] = vs.filter((v) => v.targetProductId && (!opts.colors?.length || opts.colors.includes(colorOf(v)))).map((v) => v.targetProductId!);
+  if (p.targetParentId && !opts.colors?.length) ids.push(p.targetParentId);
+  let refreshed = 0; const failed: string[] = [];
+  let next = 0;
+  const work = async () => {
+    while (next < ids.length) {
+      const id = ids[next++];
+      try { await storeTargetProduct(await T.getProduct(id), env); refreshed++; }
+      catch (e: any) { failed.push(`${id}: ${e?.message ?? e}`); }
+    }
+  };
+  await Promise.all([work(), work(), work(), work()]);
+  return { refreshed, failed };
 }

@@ -1,10 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import { imageEditor, pushImages, saveImagePlan } from '../services/images.js';
+import { imageEditor, pushImages, refreshFromTarget, saveImagePlan } from '../services/images.js';
 import { addProductImageFromUrl, proxyImage, uploadProductImages, type UploadFile } from '../services/shopifyMedia.js';
 
 export default async function (app: FastifyInstance) {
   app.get('/api/products/:id/images', async (req) => imageEditor((req.params as any).id));
   app.put('/api/products/:id/images', async (req) => saveImagePlan((req.params as any).id, ((req.body ?? {}) as any).plan));
+  /** Read the images Target has now (all colors, or ?colors), so "Now on Target" is up to date. Sends nothing. */
+  app.post('/api/products/:id/images/refresh-target', async (req) => refreshFromTarget((req.params as any).id, ((req.body ?? {}) as any)));
   app.post('/api/products/:id/images/push', async (req) => pushImages((req.params as any).id, ((req.body ?? {}) as any)));
   /** Upload image files (several at once, sent to Shopify in parallel) to the product in Shopify. ?color= picks the color's product in a style group. */
   app.post('/api/products/:id/images/upload', async (req) => {

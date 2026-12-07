@@ -93,6 +93,17 @@ export default function ImagesEditor({ productId }: { productId: string }) {
       return r;
     }, 'Image saved in Shopify Files and added to the order');
   };
+  // read Target's current images (one color or all) and refresh "Now on Target"; nothing is sent
+  const getFromTarget = (color?: string) => {
+    if (dirty && !confirm('Your image order has unsaved changes. Save it first (Save image plan), or continue and lose them?')) return;
+    return getFromTargetNow(color);
+  };
+  const getFromTargetNow = (color?: string) => run('tget', async () => {
+    const r = await post(`/api/products/${productId}/images/refresh-target`, color ? { colors: [color] } : {});
+    d.reload();
+    if (r.failed?.length) throw new Error(`${r.refreshed} loaded · ${r.failed.length} failed: ${r.failed.slice(0, 3).join('; ')}`);
+    return r;
+  }, (r: any) => `Loaded ${r.refreshed} item(s) from Target`);
   const save = () => run('save', () => put(`/api/products/${productId}/images`, { plan }), 'Image plan saved').then(() => { setDirty(false); d.reload(); });
   const send = (only?: string) => run('send', async () => {
     if (dirty) await put(`/api/products/${productId}/images`, { plan });
@@ -116,7 +127,9 @@ export default function ImagesEditor({ productId }: { productId: string }) {
         <span className="small muted">Click to select several, then drag them (or use “Add selected”)</span>
         {sel.length > 0 && <Btn size="sm" kind="ghost" onClick={() => setSel([])}>Unselect ({sel.length})</Btn>}
         <Btn size="sm" kind="ghost" onClick={() => setSel(pool)}>Select all</Btn>
-        <Btn size="sm" kind="ghost" busy={d.loading} onClick={d.reload}>Reload from Shopify</Btn></>}>
+        <Btn size="sm" kind="ghost" busy={d.loading} onClick={d.reload}>Reload from Shopify</Btn>
+        <Btn size="sm" kind="ghost" busy={busy === 'tget'} title="Read every color's images from Target now and update “Now on Target”. Sends nothing to Target."
+          onClick={() => getFromTarget()}>Get images from Target</Btn></>}>
         {d.data.reloadError && <div className="small warn" style={{ marginBottom: 6 }}>Could not reload from Shopify: {d.data.reloadError}</div>}
         <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
           {pool.map((u: string) => <Thumb key={u} url={u} selected={sel.includes(u)} badge={sel.includes(u) ? String(sel.indexOf(u) + 1) : (d.data.hubImages ?? []).includes(u) ? 'Edited' : undefined} draggable
@@ -160,7 +173,8 @@ export default function ImagesEditor({ productId }: { productId: string }) {
               ))}
               {!list.length && <span className="muted small" style={{ alignSelf: 'center' }}>Drop images here, or click “Suggest”.</span>}
             </div>
-            <div className="small muted" style={{ margin: '10px 0 6px' }}>Now on Target {c.onTargetFetchedAt ? `(loaded ${ago(c.onTargetFetchedAt)})` : ''}</div>
+            <div className="small muted" style={{ margin: '10px 0 6px' }}>Now on Target {c.onTargetFetchedAt ? `(loaded ${ago(c.onTargetFetchedAt)})` : ''}
+              {c.linkedCount > 0 && <> · <a href="#" title="Read this color's images from Target now. Sends nothing to Target." onClick={(e) => { e.preventDefault(); getFromTarget(c.color); }}>{busy === 'tget' ? 'loading…' : '↻ get from Target'}</a></>}</div>
             <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
               {c.onTarget.map((u: string, i: number) => <Thumb key={u + i} url={u} size={64} badge={i === 0 ? 'Main' : undefined} />)}
               {!c.onTarget.length && <span className="muted small">—</span>}
