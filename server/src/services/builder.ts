@@ -25,8 +25,12 @@ export function sizePair(size: string, chart: Map<string, string>): { us: string
   const n = (size || '').replace(',', '.').match(/\d+(\.\d+)?/)?.[0];
   if (!n) return { us: '', eu: '' };
   if (Number(n) >= 30) return { eu: n, us: chart.get(n) ?? '' };
-  const eu = [...chart.entries()].find(([, us]) => us === n)?.[0] ?? '';
-  return { us: n, eu };
+  // a US size: exact chart entry first ("34=4.5"), else the EU whose US range contains it ("36=5 - 5.5" for 5 or 5.5)
+  const num = Number(n);
+  const ends = (us: string) => (us.match(/\d+(\.\d+)?/g) ?? []).map(Number);
+  const exact = [...chart.entries()].find(([, us]) => us.trim() === n)?.[0];
+  const inRange = [...chart.entries()].find(([, us]) => { const e = ends(us); return e.length > 1 && num >= Math.min(...e) && num <= Math.max(...e); })?.[0];
+  return { us: n, eu: exact ?? inRange ?? '' };
 }
 /** Shopify title without the brand, the audience word and a trailing color / size. */
 export function cleanTitleName(title: string, brand: string, color: string, size: string): string {
@@ -180,8 +184,10 @@ function titleVars(c: Ctx): Record<string, string> {
   const fieldSize = ov('child_variations.size') || c.sizeKeys.map(ov).find(Boolean) || '';
   const fromField = fieldSize ? sizePair(fieldSize, chart) : { us: '', eu: '' };
   const fromShopify = sizePair(c.size, chart);
+  // the Size you put wins: its US goes in the title and its EU comes from the size chart; the Shopify size is used
+  // only when you did not put one (so a typed "5" is never paired with another size's EU)
   const us = fromField.us || fromShopify.us;
-  const eu = fromShopify.eu || fromField.eu || [...chart.entries()].find(([, x]) => x === us)?.[0] || '';
+  const eu = fieldSize ? (fromField.eu || (fromField.us ? '' : fromShopify.eu)) : (fromShopify.eu || sizePair(us, chart).eu);
   return { brand, audience: c.titles.audience, name: cleanTitleName(c.p.title, c.p.vendor ?? brand, c.color, c.size), color, size: fieldSize || c.size, us, eu };
 }
 
@@ -196,9 +202,12 @@ function sizeTitle(tpl: string, c: Ctx): string {
   // which is Target's fixed list (Small, X Large …)
   const sv = (c.v?.overrides as any)?.['child_variations.size'];
   const size = String((sv && sv !== NONE ? (Array.isArray(sv) ? sv[0] : sv) : '') || c.size || '').split('|')[0].trim();
-  if (!t || !size || vars.us || vars.eu || /\{size\}/.test(tpl)) return t;
-  if (new RegExp(`(^|\\s)${size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(t)) return t;
-  return `${t} ${size}`;
+  if (!t || !size || /\{size\}/.test(tpl)) return t;
+  if (vars.us && vars.eu) return t; // shoe size written by the rule: "6.5 US / 37 EU"
+  // the rule could not write the size (a US size with no EU in the chart, or a letter size): add it at the end
+  const add = vars.us ? `${vars.us} US` : size;
+  if (new RegExp(`(^|\\s)${add.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(t)) return t;
+  return `${t} ${add}`;
 }
 
 /** Built-in defaults for core Target attributes (used when the rule is "auto"). */
