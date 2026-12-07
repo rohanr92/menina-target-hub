@@ -189,8 +189,9 @@ function titleVars(c: Ctx): Record<string, string> {
   const us = fromField.us || fromShopify.us;
   const eu = !neu
     ? fromShopify.eu || fromField.eu || [...chart.entries()].find(([, x]) => x === us)?.[0] || '' // classic rule (unchanged)
-    // new rule: the Size you put wins; its EU comes from the chart (ranges too); Shopify's size only when you put none
-    : fieldSize ? (fromField.eu || (fromField.us ? '' : fromShopify.eu)) : (fromShopify.eu || sizePair(us, chart, true).eu);
+    // new rule: US = the Size you put; EU = the product's real EU size from Shopify (e.g. 35 for W35),
+    // and only when Shopify has no EU size, the EU from the chart
+    : fromShopify.eu || fromField.eu || sizePair(us, chart, true).eu;
   return { brand, audience: c.titles.audience, name: cleanTitleName(c.p.title, c.p.vendor ?? brand, c.color, c.size), color, size: fieldSize || c.size, us, eu };
 }
 
