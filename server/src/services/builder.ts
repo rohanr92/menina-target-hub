@@ -213,18 +213,14 @@ function useNewSizeRule(c: Ctx): boolean {
 
 function sizeTitle(tpl: string, c: Ctx): string {
   const vars = titleVars(c);
-  const t = renderTitle(tpl, vars);
-  if (!useNewSizeRule(c)) return t; // classic rule: exactly as before
-  // the Size column (child_variations.size: your value, else the Shopify size option) — never "Product Size",
-  // which is Target's fixed list (Small, X Large …)
+  if (!useNewSizeRule(c)) return renderTitle(tpl, vars); // classic rule: exactly as before
+  // New rule: the title gets EXACTLY what is in the Size column (your value, else the Shopify size) — no US/EU
+  // conversion, never "Product Size". The template's "[ {us} US / {eu} EU]" part is left out.
   const sv = (c.v?.overrides as any)?.['child_variations.size'];
   const size = String((sv && sv !== NONE ? (Array.isArray(sv) ? sv[0] : sv) : '') || c.size || '').split('|')[0].trim();
+  const t = renderTitle(tpl, { ...vars, us: '', eu: '', size });
   if (!t || !size || /\{size\}/.test(tpl)) return t;
-  if (vars.us && vars.eu) return t; // shoe size written by the rule: "6.5 US / 37 EU"
-  // the rule could not write the size (a US size with no EU in the chart, or a letter size): add it at the end
-  const add = vars.us ? `${vars.us} US` : size;
-  if (new RegExp(`(^|\\s)${add.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(t)) return t;
-  return `${t} ${add}`;
+  return `${t} ${size}`;
 }
 
 /** Built-in defaults for core Target attributes (used when the rule is "auto"). */
