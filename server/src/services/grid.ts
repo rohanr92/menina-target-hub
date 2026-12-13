@@ -358,13 +358,19 @@ export async function saveCells(cells: CellChange[], opts: { auto?: boolean } = 
       const vals = [...want.values()];
       pAuto.delete(key);
       for (const s of vAuto.values()) s.delete(key);
+      // "Keep Target content" products send only each size's own Target fields, so a value set for every size is
+      // stored on the product AND marked as your edit (_edited): then every size really gets it (shown + sent)
+      const locked = [true, 'true'].includes(pov._keep_target_content ?? pov.keep_target_content);
+      const edited = new Set<string>((pov._edited ?? []) as string[]);
       if (vals.every((x) => x !== undefined && x === vals[0])) {
         pov[key] = vals[0];
         for (const o of vov.values()) delete o[key];
+        if (locked && !opts.auto) { edited.add(key); pov._edited = [...edited]; }
         if ([...flag.values()].every(Boolean)) pAuto.add(key);
         else for (const [id, f] of flag) if (f) { vov.get(id)![key] = vals[0]; vAuto.get(id)!.add(key); }
       } else {
         delete pov[key];
+        if (edited.delete(key)) pov._edited = [...edited];
         for (const [id, x] of want) {
           const o = vov.get(id)!;
           if (x === undefined) delete o[key]; else { o[key] = x; if (flag.get(id)) vAuto.get(id)!.add(key); }
