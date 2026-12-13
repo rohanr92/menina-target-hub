@@ -100,56 +100,65 @@ function withImages(fields: { name: string; value: any }[], urls: string[], leve
   return [...keep, ...img];
 }
 
-/** Send only the images of the saved plan to Target (works on locked "keep Target content" products). */
-export async function pushImages(productId: string, opts: { colors?: string[] } = {}) {
+export type PushProgress = { total: number; done: number; sent: number; failed: number; current?: string };
+
+/** Send only the images of the saved plan to Target (works on locked "keep Target content" products).
+ * Sizes go out 4 at a time (the global Target rate limit still applies); onProgress reports each finished size. */
+export async function pushImages(productId: string, opts: { colors?: string[] } = {}, onProgress?: (p: PushProgress) => void) {
   const { p, vs, colorOf, plan } = await load(productId);
   if (!Object.keys(plan).length) throw Object.assign(new Error('No images chosen yet. Arrange the images per color and save first.'), { statusCode: 400 });
   const results: any[] = [];
   const pick = (c: string) => plan[c] ?? plan[ALL];
+  const todo: typeof vs = [];
   for (const v of vs) {
     if (!v.targetProductId) continue;
     // Send OFF on a listed size: never touched. Unlisted sizes DO get the images, and are unlisted again after review.
     if (!sendEnabled(v) && !isUnlisted(v)) { results.push({ sku: v.sku, color: colorOf(v), action: 'skipped', reason: 'Send is OFF for this SKU' }); continue; }
     const color = colorOf(v);
     if (opts.colors?.length && !opts.colors.includes(color)) continue;
-    const urls = pick(color);
-    if (!urls?.length) { results.push({ sku: v.sku, color, action: 'skipped', reason: 'no images chosen for this color' }); continue; }
+    if (!pick(color)?.length) { results.push({ sku: v.sku, color, action: 'skipped', reason: 'no images chosen for this color' }); continue; }
+    todo.push(v);
+  }
+  const first = !opts.colors?.length && p.targetParentId ? Object.entries(plan).find(([, l]) => l.length)?.[1] : undefined;
+  const prog: PushProgress = { total: todo.length + (first ? 1 : 0), done: 0, sent: 0, failed: 0 };
+  const tick = (r: any) => { results.push(r); prog.done++; if (/sent/.test(r.action)) prog.sent++; if (r.action === 'failed') prog.failed++; prog.current = r.sku; onProgress?.({ ...prog }); };
+  onProgress?.({ ...prog });
+  const one = async (v: typeof vs[number]) => {
+    const color = colorOf(v); const urls = pick(color)!;
     try {
-      const cur = await T.getProduct(v.targetProductId); // fresh copy: never send stale fields back
+      const cur = await T.getProduct(v.targetProductId!); // fresh copy: never send stale fields back
       const fields = withImages(cur.fields ?? [], urls, cur.relationship_type ?? 'VC');
       const body = { external_id: cur.external_id, relationship_type: cur.relationship_type, fields };
-      // unlisted: send the images too, then the reunlist job unlists the new version once Target approves it
       if (isUnlisted(v, cur)) {
-        const r = await T.updateKeepUnlisted(v.targetProductId, body);
+        const r = await T.updateKeepUnlisted(v.targetProductId!, body);
         await storeTargetProduct({ ...cur, ...r, id: r?.id ?? v.targetProductId, fields });
-        results.push({ sku: v.sku, color, action: 'images sent (stays unlisted)', count: urls.length }); continue;
+        return tick({ sku: v.sku, color, action: 'images sent (stays unlisted)', count: urls.length });
       }
       let r: any;
-      try { r = await T.updateProduct(v.targetProductId, body); }
-      catch (e: any) { if (!e?.blocked) throw e; results.push({ sku: v.sku, color, action: 'skipped', reason: e.message }); continue; }
+      try { r = await T.updateProduct(v.targetProductId!, body, { fresh: cur }); }
+      catch (e: any) { if (!e?.blocked) throw e; return tick({ sku: v.sku, color, action: 'skipped', reason: e.message }); }
       await storeTargetProduct({ ...cur, ...r, id: r?.id ?? v.targetProductId, fields });
-      results.push({ sku: v.sku, color, action: 'images sent', count: urls.length });
+      tick({ sku: v.sku, color, action: 'images sent', count: urls.length });
     } catch (e: any) {
-      results.push({ sku: v.sku, color, action: 'failed', reason: e?.message ?? String(e) });
+      tick({ sku: v.sku, color, action: 'failed', reason: e?.message ?? String(e) });
     }
-  }
+  };
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, todo.length) }, async () => { while (next < todo.length) await one(todo[next++]); }));
   // parent: first color's first image (only when sending everything)
-  if (p.targetParentId && !opts.colors?.length) {
-    const first = Object.entries(plan).find(([, l]) => l.length)?.[1];
-    if (first) {
-      try {
-        const cur = await T.getProduct(p.targetParentId);
-        const fields = withImages(cur.fields ?? [], first, 'VAP');
-        const r = await T.updateProduct(p.targetParentId, { external_id: cur.external_id, relationship_type: 'VAP', fields });
-        await storeTargetProduct({ ...cur, ...r, id: r?.id ?? p.targetParentId, fields });
-        results.push({ sku: cur.external_id, color: 'parent', action: 'images sent', count: 1 });
-      } catch (e: any) {
-        results.push({ sku: 'parent', color: 'parent', action: 'failed', reason: e?.message ?? String(e) });
-      }
+  if (first && p.targetParentId) {
+    try {
+      const cur = await T.getProduct(p.targetParentId);
+      const fields = withImages(cur.fields ?? [], first, 'VAP');
+      const r = await T.updateProduct(p.targetParentId, { external_id: cur.external_id, relationship_type: 'VAP', fields }, { fresh: cur });
+      await storeTargetProduct({ ...cur, ...r, id: r?.id ?? p.targetParentId, fields });
+      tick({ sku: cur.external_id, color: 'parent', action: 'images sent', count: 1 });
+    } catch (e: any) {
+      tick({ sku: 'parent', color: 'parent', action: 'failed', reason: e?.message ?? String(e) });
     }
   }
   const failed = results.filter((r) => r.action === 'failed');
-  return { ok: !failed.length, sent: results.filter((r) => r.action === 'images sent').length, failed: failed.length, results };
+  return { ok: !failed.length, sent: results.filter((r) => /sent/.test(r.action)).length, failed: failed.length, results };
 }
 
 /**

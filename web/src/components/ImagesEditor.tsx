@@ -30,6 +30,7 @@ export default function ImagesEditor({ productId }: { productId: string }) {
   const [pick, setPick] = useState<Record<string, string[]>>({}); // images picked in a color's order (to edit)
   const [studio, setStudio] = useState<{ color: string; urls: string[] } | null>(null);
   const [uploading, setUploading] = useState<{ color: string; items: UploadItem[] } | null>(null);
+  const [sending, setSending] = useState<{ label: string; job: any } | null>(null); // background send to Target, polled for the progress bar
   const fileFor = useRef<string>('');
   const fileInput = useRef<HTMLInputElement>(null);
   const planRef = useRef(plan); planRef.current = plan;
@@ -108,7 +109,19 @@ export default function ImagesEditor({ productId }: { productId: string }) {
   const send = (only?: string) => run('send', async () => {
     if (dirty) await put(`/api/products/${productId}/images`, { plan });
     if (!confirm(`Send ONLY the images to Target${only ? ` for ${only}` : ' for every color'}? All other fields stay exactly as they are on Target.`)) return undefined as any;
-    const r = await post(`/api/products/${productId}/images/push`, only ? { colors: [only] } : {});
+    // the hub sends in the background; poll its progress so the page shows a bar + time left (no long hanging request)
+    const label = only ? `Sending images for ${only}` : 'Sending images (all colors)';
+    let job: any = (await post(`/api/products/${productId}/images/push`, only ? { colors: [only] } : {})).job;
+    setSending({ label, job });
+    while (!job?.finished) {
+      await new Promise((res) => setTimeout(res, 1000));
+      job = await get(`/api/products/${productId}/images/push-status`);
+      if (!job) { setSending(null); throw new Error('The send was interrupted (the hub restarted). Check “get from Target”, then send again.'); }
+      setSending({ label, job });
+    }
+    setSending(null);
+    if (job.error) throw new Error(job.error);
+    const r = job.result;
     setResult(r);
     if (!r.ok) throw new Error(`${r.failed} item(s) failed, see below`);
     return r;
@@ -118,6 +131,7 @@ export default function ImagesEditor({ productId }: { productId: string }) {
     <div className="stack">
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style={{ display: 'none' }}
         onChange={(e) => { addFiles(fileFor.current, e.target.files); e.target.value = ''; }} />
+      {sending && <SendProgress label={sending.label} job={sending.job} />}
       {uploading && <UploadProgress url={`/api/products/${productId}/images/upload?color=${encodeURIComponent(uploading.color)}`} items={uploading.items}
         onClose={() => setUploading(null)}
         onDone={(rs) => { const ok = rs.filter((r) => r.ok && r.url).map((r) => ({ from: null, to: r.url! })); if (ok.length) applyNew(uploading.color, ok); }} />}
@@ -205,5 +219,32 @@ export default function ImagesEditor({ productId }: { productId: string }) {
         </Card>
       )}
     </div>
+  );
+}
+
+/** Progress of a background "send images to Target": spinner, sizes done, bar, elapsed and estimated time left. */
+function SendProgress({ label, job }: { label: string; job: any }) {
+  const [, force] = useState(0);
+  useEffect(() => { const t = setInterval(() => force((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+  const p = job?.progress ?? { total: 0, done: 0, sent: 0, failed: 0 };
+  const elapsed = Math.max(0, (Date.now() - (job?.startedAt ?? Date.now())) / 1000);
+  // before the first size finishes: about 1 second per size (2 Target calls each at 2/second, 4 sizes in parallel)
+  const perItem = p.done ? elapsed / p.done : 1;
+  const left = p.total ? Math.max(0, Math.round(perItem * (p.total - p.done))) : null;
+  const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+  const fmt = (sec: number) => (sec >= 60 ? `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s` : `${Math.round(sec)}s`);
+  return (
+    <Card>
+      <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+        <span className="spin" />
+        <b>{label}</b>
+        <span className="small muted">{p.total ? `${p.done} / ${p.total} sizes` : 'preparing…'}{p.failed ? ` · ${p.failed} failed` : ''}</span>
+        <span className="small muted" style={{ marginLeft: 'auto' }}>{fmt(elapsed)} elapsed{left != null ? ` · about ${fmt(left)} left` : ''}</span>
+      </div>
+      <div style={{ height: 8, background: '#e5e7eb', borderRadius: 999, marginTop: 10, overflow: 'hidden' }}>
+        <div style={{ width: `${pct}%`, height: '100%', background: '#4f46e5', transition: 'width .4s' }} />
+      </div>
+      {p.current && <div className="small muted" style={{ marginTop: 6 }}>Last done: {p.current}</div>}
+    </Card>
   );
 }

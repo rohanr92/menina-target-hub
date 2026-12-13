@@ -112,14 +112,14 @@ export async function createOrUpdateVariationFamily(body: { parent: ProductUpdat
  * Last safety check before ANY item update (content, images, parent): never send to a SKU whose Send is OFF or that
  * is unlisted on Target right now (read fresh). An update creates a new version, which would put it on sale again.
  */
-export async function assertMayUpdate(productId: string) {
+export async function assertMayUpdate(productId: string, fresh?: any) {
   const { db, schema } = await import('../db/index.js');
   const { eq } = await import('drizzle-orm');
   const { effectiveListing } = await import('../services/listing.js');
   const blocked = (msg: string) => Object.assign(new Error(msg), { blocked: true });
   const v = await db.query.variants.findFirst({ where: eq(schema.variants.targetProductId, productId) });
   if (v && (v.overrides as any)?._send === false) throw blocked('Send is OFF for this SKU: nothing sent');
-  const cur = await getProduct(productId);
+  const cur = fresh ?? await getProduct(productId); // a copy read just now by the caller saves one Target call
   if (effectiveListing(cur) === 'UNLISTED') {
     if (v) await db.update(schema.variants).set({ listingStatus: 'UNLISTED', overrides: { ...((v.overrides as any) ?? {}), _send: false }, statusCheckedAt: new Date() }).where(eq(schema.variants.id, v.id));
     throw blocked('Unlisted on Target: not sent, so it stays unlisted (Send turned OFF)');
@@ -143,8 +143,8 @@ export async function updateKeepUnlisted(productId: string, p: ProductUpdate) {
 export async function relistProduct(productId: string, p: ProductUpdate) {
   return (await targetRequest('sellers', 'PUT', `/sellers/${await sellerId()}/products/${encodeURIComponent(productId)}`, { body: p, source: 'items' })).data;
 }
-export async function updateProduct(productId: string, p: ProductUpdate) {
-  await assertMayUpdate(productId);
+export async function updateProduct(productId: string, p: ProductUpdate, opts: { fresh?: any } = {}) {
+  await assertMayUpdate(productId, opts.fresh);
   return (await targetRequest('sellers', 'PUT', `/sellers/${await sellerId()}/products/${encodeURIComponent(productId)}`, { body: p, source: 'items' })).data;
 }
 export async function getProduct(productId: string) {

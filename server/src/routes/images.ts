@@ -1,13 +1,29 @@
 import type { FastifyInstance } from 'fastify';
-import { imageEditor, pushImages, refreshFromTarget, saveImagePlan } from '../services/images.js';
+import { imageEditor, pushImages, refreshFromTarget, saveImagePlan, type PushProgress } from '../services/images.js';
 import { addProductImageFromUrl, proxyImage, uploadProductImages, type UploadFile } from '../services/shopifyMedia.js';
+
+type PushJob = { startedAt: number; finishedAt?: number; progress: PushProgress; finished: boolean; result?: any; error?: string };
+const pushJobs = new Map<string, PushJob>();
 
 export default async function (app: FastifyInstance) {
   app.get('/api/products/:id/images', async (req) => imageEditor((req.params as any).id));
   app.put('/api/products/:id/images', async (req) => saveImagePlan((req.params as any).id, ((req.body ?? {}) as any).plan));
   /** Read the images Target has now (all colors, or ?colors), so "Now on Target" is up to date. Sends nothing. */
   app.post('/api/products/:id/images/refresh-target', async (req) => refreshFromTarget((req.params as any).id, ((req.body ?? {}) as any)));
-  app.post('/api/products/:id/images/push', async (req) => pushImages((req.params as any).id, ((req.body ?? {}) as any)));
+  // Sending runs in the background; the page polls /push-status for the progress bar (no browser timeouts / 502).
+  app.post('/api/products/:id/images/push', async (req) => {
+    const id = (req.params as any).id; const body = ((req.body ?? {}) as any);
+    const running = pushJobs.get(id);
+    if (running && !running.finished) return { started: false, running: true, job: running };
+    const job: PushJob = { startedAt: Date.now(), progress: { total: 0, done: 0, sent: 0, failed: 0 }, finished: false };
+    pushJobs.set(id, job);
+    pushImages(id, body, (p) => { job.progress = p; })
+      .then((r) => { job.result = r; })
+      .catch((e) => { job.error = e?.message ?? String(e); })
+      .finally(() => { job.finished = true; job.finishedAt = Date.now(); });
+    return { started: true, job };
+  });
+  app.get('/api/products/:id/images/push-status', async (req) => pushJobs.get((req.params as any).id) ?? null);
   /** Upload image files (several at once, sent to Shopify in parallel) to the product in Shopify. ?color= picks the color's product in a style group. */
   app.post('/api/products/:id/images/upload', async (req) => {
     const files: UploadFile[] = [];
