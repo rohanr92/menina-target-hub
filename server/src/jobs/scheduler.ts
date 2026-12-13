@@ -69,6 +69,8 @@ export function startScheduler() {
     await tick('returns', 60, s.ordersEnabled && s.returnsToShopify, syncReturnsToShopify);
     await tick('inventory', s.inventoryIntervalMin, s.inventoryEnabled || s.priceEnabled, reconcileInventoryAndPrice);
     await tick('item-status', s.statusIntervalMin, true, refreshPending);
+    // sizes updated while unlisted: unlist again as soon as Target approves the new version
+    await tick('reunlist', 1, true, async () => (await import('../services/listing.js')).reunlistApproved());
     // alerts: late / due orders, orders not in Shopify, problems on open orders
     await tick('alerts', 10, s.ordersEnabled, async () => (await import('../services/alerts.js')).checkOrderAlerts());
     // morning summary to Slack (once a day at the chosen UTC hour)

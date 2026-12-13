@@ -48,7 +48,7 @@ async function saveParentFromTarget(productId: string, prod: any) {
 
 export interface PushOptions { allowWarnings?: boolean; force?: boolean; onlyNew?: boolean; onlyVariantIds?: string[] }
 
-import { effectiveListing, sendEnabled } from './listing.js';
+import { effectiveListing, isUnlisted, sendEnabled } from './listing.js';
 export { sendEnabled };
 
 /**
@@ -57,6 +57,20 @@ export { sendEnabled };
  * - Variations: POST product_variation_update with parent + new children; existing children are PUT individually
  *   (Target FAQ #8: updating through the family endpoint can push approved items back to PENDING).
  */
+/** Update one existing SKU. Unlisted on Target: send anyway and keep it unlisted (reunlist job after approval). */
+async function updateExisting(v: typeof schema.variants.$inferSelect, payload: any): Promise<{ action: string; reason?: string }> {
+  if (isUnlisted(v)) { await T.updateKeepUnlisted(v.targetProductId!, payload); return { action: 'updated (stays unlisted)' }; }
+  let r: any;
+  try { r = await T.updateProduct(v.targetProductId!, payload); }
+  catch (e: any) {
+    if (!e?.blocked) throw e;
+    if (/^Unlisted on Target/.test(e.message)) { await T.updateKeepUnlisted(v.targetProductId!, payload); return { action: 'updated (stays unlisted)' }; }
+    return { action: 'skipped', reason: e.message };
+  }
+  await saveVariantFromTarget(v.id, { ...r, id: r?.id ?? v.targetProductId });
+  return { action: 'updated' };
+}
+
 export async function pushProduct(productId: string, opts: PushOptions = {}) {
   // Style group: any member sends the whole family through its lead product
   { const lead = await leadOf(productId); if (lead !== productId) return pushProduct(lead, opts); }
@@ -74,7 +88,8 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
     const v = it.variantId ? vById.get(it.variantId) : undefined;
     if (!v) return true;
     if (opts.onlyVariantIds?.length && !opts.onlyVariantIds.includes(v.id)) return false;
-    if (v.targetProductId && !sendEnabled(v)) { skipped.push({ sku: it.sku, action: 'skipped', reason: v.listingStatus === 'UNLISTED' ? 'unlisted on Target (Send is off)' : 'Send is off' }); return false; }
+    // unlisted sizes are sent too (content stays up to date) and unlisted again after Target's review; Send OFF on a listed size is never sent
+    if (v.targetProductId && !sendEnabled(v) && !isUnlisted(v)) { skipped.push({ sku: it.sku, action: 'skipped', reason: 'Send is off' }); return false; }
     if (locked && v.targetProductId && !(v.overrides as any)?._from_target) { skipped.push({ sku: it.sku, action: 'skipped', reason: 'Target data not copied into the hub yet (Target catalog › 4)' }); return false; }
     return true;
   });
@@ -100,11 +115,8 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
         const v = byId.get(it.variantId!)!;
         if (v.targetProductId) {
           if (opts.onlyNew) continue;
-          let r: any;
-          try { r = await T.updateProduct(v.targetProductId, it.payload); }
-          catch (e: any) { if (!e?.blocked) throw e; results.push({ sku: it.sku, action: 'skipped', reason: e.message }); continue; }
-          await saveVariantFromTarget(v.id, { ...r, id: r?.id ?? v.targetProductId });
-          results.push({ sku: it.sku, action: 'updated', id: v.targetProductId });
+          const u = await updateExisting(v, it.payload);
+          results.push({ sku: it.sku, ...u, id: v.targetProductId });
         } else {
           let r: any;
           try {
@@ -157,11 +169,8 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
       if (!opts.onlyNew) {
         for (const it of existingChildren) {
           const v = byId.get(it.variantId!)!;
-          let r: any;
-          try { r = await T.updateProduct(v.targetProductId!, it.payload); }
-          catch (e: any) { if (!e?.blocked) throw e; results.push({ sku: it.sku, action: 'skipped', reason: e.message }); continue; }
-          await saveVariantFromTarget(v.id, { ...r, id: r?.id ?? v.targetProductId });
-          results.push({ sku: it.sku, action: 'updated', id: v.targetProductId });
+          const u = await updateExisting(v, it.payload);
+          results.push({ sku: it.sku, ...u, id: v.targetProductId });
         }
       }
     }

@@ -27,3 +27,41 @@ export function sendEnabled(v: { overrides: any; listingStatus: string | null })
   if (s === true || s === false) return s;
   return true;
 }
+
+/** Unlisted on Target (the hub's status or Target's fresh copy): such SKUs get updates but are unlisted again after. */
+export function isUnlisted(v: { listingStatus: string | null } | null | undefined, fresh?: any) {
+  return v?.listingStatus === 'UNLISTED' || (fresh ? effectiveListing(fresh) === 'UNLISTED' : false);
+}
+
+/**
+ * Job: SKUs updated while unlisted (overrides._reunlist). When Target approves the new version, unlist it again.
+ * Rejected or gone: stop watching. Watched for at most 3 days.
+ */
+export async function reunlistApproved() {
+  const { db, schema } = await import('../db/index.js');
+  const { sql, eq } = await import('drizzle-orm');
+  const T = await import('../target/api.js');
+  const rows = await db.select().from(schema.variants).where(sql`${schema.variants.overrides} ? '_reunlist' AND ${schema.variants.targetProductId} IS NOT NULL`);
+  let unlisted = 0, rejected = 0, waiting = 0, failed = 0;
+  const clear = async (v: typeof rows[number], extra: Record<string, any> = {}) => {
+    const o: any = { ...((v.overrides as any) ?? {}), ...extra }; delete o._reunlist;
+    await db.update(schema.variants).set({ overrides: o, listingStatus: 'UNLISTED', statusCheckedAt: new Date() }).where(eq(schema.variants.id, v.id));
+  };
+  for (const v of rows) {
+    try {
+      const cur = await T.getProduct(v.targetProductId!);
+      const st: any[] = cur?.product_statuses ?? [];
+      const latest = st.find((s) => s.latest) ?? st[0];
+      if (latest?.listing_status === 'APPROVED') {
+        await T.unlistProduct(v.targetProductId!);
+        await clear(v, { _send: false, _unlisted_by_hub: new Date().toISOString() }); unlisted++;
+      } else if (latest?.listing_status === 'UNLISTED') { await clear(v); unlisted++; }
+      else if (latest?.listing_status === 'REJECTED') { await clear(v); rejected++; }
+      else {
+        const since = Date.parse((v.overrides as any)._reunlist) || 0;
+        if (Date.now() - since > 3 * 864e5) await clear(v); else waiting++;
+      }
+    } catch { failed++; }
+  }
+  return { checked: rows.length, unlisted, rejected, waiting, failed };
+}

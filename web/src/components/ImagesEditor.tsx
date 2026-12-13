@@ -143,7 +143,7 @@ export default function ImagesEditor({ productId }: { productId: string }) {
       {colors.map((c: any) => {
         const list = plan[c.color] ?? [];
         return (
-          <Card key={c.color} title={<>{c.color === '_all' ? 'All items' : <>{colorOption}: {c.color}</>} <span className="small muted">· {c.skus.length} SKU(s) · <b style={{ color: '#15803d' }}>{c.willGet ?? c.linkedCount} get images</b>{c.skippedSkus?.length ? <> · <span style={{ color: '#b45309' }} title={c.skippedSkus.join('\n')}>{c.skippedSkus.length} skipped (unlisted / Send OFF)</span></> : ''}</span></>}
+          <Card key={c.color} title={<>{c.color === '_all' ? 'All items' : <>{colorOption}: {c.color}</>} <span className="small muted">· {c.skus.length} SKU(s) · <b style={{ color: '#15803d' }}>{c.willGet ?? c.linkedCount} get images</b>{c.unlistedCount ? <> <span className="muted" title="Unlisted sizes get the images too and are unlisted again as soon as Target approves the update.">(incl. {c.unlistedCount} unlisted, stay unlisted)</span></> : ''}{c.skippedSkus?.length ? <> · <span style={{ color: '#b45309' }} title={c.skippedSkus.join('\n')}>{c.skippedSkus.length} skipped (Send OFF)</span></> : ''}</span></>}
             actions={<>
               <Btn size="sm" disabled={!list.length} title="Edit the picked images (or all of them) in the Image Studio; the result is saved in Shopify Files"
                 onClick={() => setStudio({ color: c.color, urls: (pick[c.color] ?? []).filter((u) => list.includes(u)).length ? (pick[c.color] ?? []).filter((u) => list.includes(u)) : list })}>
@@ -181,7 +181,7 @@ export default function ImagesEditor({ productId }: { productId: string }) {
             </div>
             {c.unlistedCount > 0 && <>
               <div className="small" style={{ margin: '10px 0 6px', color: '#b45309' }} title={(c.unlistedSkus ?? []).join(', ')}>
-                Unlisted on Target ({c.unlistedCount} size{c.unlistedCount > 1 ? 's' : ''}) · not live, Target does not take image updates for these
+                Unlisted on Target ({c.unlistedCount} size{c.unlistedCount > 1 ? 's' : ''}) · not live · they get the same images when you send, then are unlisted again after Target's review
               </div>
               <div className="row" style={{ flexWrap: 'wrap', gap: 6, opacity: 0.55 }}>
                 {(c.onTargetUnlisted ?? []).map((u: string, i: number) => <Thumb key={u + i} url={u} size={56} badge={i === 0 ? 'Main' : undefined} />)}

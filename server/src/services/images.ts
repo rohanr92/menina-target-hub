@@ -6,7 +6,7 @@ import { reloadProductFromShopify } from './catalog.js';
 import { familyProductIds, groupOf, memberColor } from './styleGroups.js';
 import { storeTargetProduct } from './targetCatalog.js';
 import { getActiveEnv } from '../lib/settings.js';
-import { effectiveListing, sendEnabled } from './listing.js';
+import { effectiveListing, sendEnabled, isUnlisted } from './listing.js';
 
 /**
  * Image plan per color, chosen by hand in the hub (drag & drop of the Shopify images):
@@ -70,7 +70,7 @@ export async function imageEditor(productId: string) {
     const varImg = list.map((v) => v.imageUrl).find(Boolean);
     const suggested = [...new Set([varImg, ...pool.filter((u) => color !== ALL && word && u.toLowerCase().includes(word))].filter(Boolean) as string[])];
     colors.push({
-      color, skus: list.map((v) => v.sku), linkedCount: list.filter((v) => v.targetProductId).length, willGet: list.filter((v) => v.targetProductId && sendEnabled(v)).length, skippedSkus: list.filter((v) => v.targetProductId && !sendEnabled(v)).map((v) => `${v.sku}${v.listingStatus === 'UNLISTED' ? ' (unlisted)' : ' (Send OFF)'}`),
+      color, skus: list.map((v) => v.sku), linkedCount: list.filter((v) => v.targetProductId).length, willGet: list.filter((v) => v.targetProductId && (sendEnabled(v) || isUnlisted(v))).length, skippedSkus: list.filter((v) => v.targetProductId && !sendEnabled(v) && !isUnlisted(v)).map((v) => `${v.sku} (Send OFF)`),
       onTarget: imagesOf(t?.fields as any), onTargetFetchedAt: t?.fetchedAt ?? null, liveCount: liveList.length,
       unlistedCount: unlistedList.length, onTargetUnlisted: imagesOf(tu?.fields as any), unlistedSkus: unlistedList.map((v) => v.sku),
       plan: plan[color] ?? null, suggested: suggested.length ? suggested : pool.slice(0, 5),
@@ -108,21 +108,24 @@ export async function pushImages(productId: string, opts: { colors?: string[] } 
   const pick = (c: string) => plan[c] ?? plan[ALL];
   for (const v of vs) {
     if (!v.targetProductId) continue;
-    // never touch sizes that are unlisted or switched to Send OFF: an update would list them again
-    if (!sendEnabled(v)) { results.push({ sku: v.sku, color: colorOf(v), action: 'skipped', reason: v.listingStatus === 'UNLISTED' ? 'unlisted (kept unlisted)' : 'Send is OFF for this SKU' }); continue; }
+    // Send OFF on a listed size: never touched. Unlisted sizes DO get the images, and are unlisted again after review.
+    if (!sendEnabled(v) && !isUnlisted(v)) { results.push({ sku: v.sku, color: colorOf(v), action: 'skipped', reason: 'Send is OFF for this SKU' }); continue; }
     const color = colorOf(v);
     if (opts.colors?.length && !opts.colors.includes(color)) continue;
     const urls = pick(color);
     if (!urls?.length) { results.push({ sku: v.sku, color, action: 'skipped', reason: 'no images chosen for this color' }); continue; }
     try {
       const cur = await T.getProduct(v.targetProductId); // fresh copy: never send stale fields back
-      // never touch items you unlisted: any update creates a new version, which could list the size again
-      if (effectiveListing(cur) === 'UNLISTED' || v.listingStatus === 'UNLISTED') {
-        results.push({ sku: v.sku, color, action: 'skipped', reason: 'unlisted on Target (kept unlisted)' }); continue;
-      }
       const fields = withImages(cur.fields ?? [], urls, cur.relationship_type ?? 'VC');
+      const body = { external_id: cur.external_id, relationship_type: cur.relationship_type, fields };
+      // unlisted: send the images too, then the reunlist job unlists the new version once Target approves it
+      if (isUnlisted(v, cur)) {
+        const r = await T.updateKeepUnlisted(v.targetProductId, body);
+        await storeTargetProduct({ ...cur, ...r, id: r?.id ?? v.targetProductId, fields });
+        results.push({ sku: v.sku, color, action: 'images sent (stays unlisted)', count: urls.length }); continue;
+      }
       let r: any;
-      try { r = await T.updateProduct(v.targetProductId, { external_id: cur.external_id, relationship_type: cur.relationship_type, fields }); }
+      try { r = await T.updateProduct(v.targetProductId, body); }
       catch (e: any) { if (!e?.blocked) throw e; results.push({ sku: v.sku, color, action: 'skipped', reason: e.message }); continue; }
       await storeTargetProduct({ ...cur, ...r, id: r?.id ?? v.targetProductId, fields });
       results.push({ sku: v.sku, color, action: 'images sent', count: urls.length });

@@ -126,6 +126,19 @@ export async function assertMayUpdate(productId: string) {
   }
   return cur;
 }
+/**
+ * Update a SKU that is unlisted on Target and keep it unlisted: the new version goes to Target's review, and the
+ * "reunlist" job unlists it again as soon as Target approves it (Target refuses to unlist a version still in review).
+ * Content and images stay up to date while the size stays off sale.
+ */
+export async function updateKeepUnlisted(productId: string, p: ProductUpdate) {
+  const { db, schema } = await import('../db/index.js');
+  const { eq } = await import('drizzle-orm');
+  const r = (await targetRequest('sellers', 'PUT', `/sellers/${await sellerId()}/products/${encodeURIComponent(productId)}`, { body: p, source: 'items' })).data;
+  const v = await db.query.variants.findFirst({ where: eq(schema.variants.targetProductId, productId) });
+  if (v) await db.update(schema.variants).set({ listingStatus: 'UNLISTED', overrides: { ...((v.overrides as any) ?? {}), _send: false, _reunlist: new Date().toISOString() } }).where(eq(schema.variants.id, v.id));
+  return r;
+}
 /** Relist on purpose: send the item's own current Target fields back (new version → Target review → on sale). No guard. */
 export async function relistProduct(productId: string, p: ProductUpdate) {
   return (await targetRequest('sellers', 'PUT', `/sellers/${await sellerId()}/products/${encodeURIComponent(productId)}`, { body: p, source: 'items' })).data;
