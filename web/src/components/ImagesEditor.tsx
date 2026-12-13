@@ -173,12 +173,21 @@ export default function ImagesEditor({ productId }: { productId: string }) {
               ))}
               {!list.length && <span className="muted small" style={{ alignSelf: 'center' }}>Drop images here, or click “Suggest”.</span>}
             </div>
-            <div className="small muted" style={{ margin: '10px 0 6px' }}>Now on Target {c.onTargetFetchedAt ? `(loaded ${ago(c.onTargetFetchedAt)})` : ''}
+            <div className="small muted" style={{ margin: '10px 0 6px' }}>Now on Target · listed sizes ({c.liveCount ?? 0}) {c.onTargetFetchedAt ? `(loaded ${ago(c.onTargetFetchedAt)})` : ''}
               {c.linkedCount > 0 && <> · <a href="#" title="Read this color's images from Target now. Sends nothing to Target." onClick={(e) => { e.preventDefault(); getFromTarget(c.color); }}>{busy === 'tget' ? 'loading…' : '↻ get from Target'}</a></>}</div>
             <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
               {c.onTarget.map((u: string, i: number) => <Thumb key={u + i} url={u} size={64} badge={i === 0 ? 'Main' : undefined} />)}
-              {!c.onTarget.length && <span className="muted small">—</span>}
+              {!c.onTarget.length && <span className="muted small">{c.liveCount ? '—' : 'No listed sizes on Target for this color.'}</span>}
             </div>
+            {c.unlistedCount > 0 && <>
+              <div className="small" style={{ margin: '10px 0 6px', color: '#b45309' }} title={(c.unlistedSkus ?? []).join(', ')}>
+                Unlisted on Target ({c.unlistedCount} size{c.unlistedCount > 1 ? 's' : ''}) · not live, Target does not take image updates for these
+              </div>
+              <div className="row" style={{ flexWrap: 'wrap', gap: 6, opacity: 0.55 }}>
+                {(c.onTargetUnlisted ?? []).map((u: string, i: number) => <Thumb key={u + i} url={u} size={56} badge={i === 0 ? 'Main' : undefined} />)}
+                {!(c.onTargetUnlisted ?? []).length && <span className="muted small">—</span>}
+              </div>
+            </>}
           </Card>
         );
       })}

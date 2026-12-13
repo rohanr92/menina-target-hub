@@ -59,15 +59,20 @@ export async function imageEditor(productId: string) {
   for (const v of vs) { const c = colorOf(v); groups.set(c, [...(groups.get(c) ?? []), v]); }
   const colors: any[] = [];
   for (const [color, list] of groups) {
-    const linked = list.find((v) => v.targetProductId);
+    // "Now on Target" shows a listed size; unlisted sizes (not live, Target won't take updates) get their own row
+    const liveList = list.filter((v) => v.targetProductId && v.listingStatus !== 'UNLISTED');
+    const unlistedList = list.filter((v) => v.targetProductId && v.listingStatus === 'UNLISTED');
+    const linked = liveList[0];
     const t = linked ? await db.query.targetItems.findFirst({ where: eq(schema.targetItems.id, linked.targetProductId!) }) : null;
+    const tu = unlistedList[0] ? await db.query.targetItems.findFirst({ where: eq(schema.targetItems.id, unlistedList[0].targetProductId!) }) : null;
     // suggestion: the variant image first, then pool images whose file name mentions the color
     const word = color.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const varImg = list.map((v) => v.imageUrl).find(Boolean);
     const suggested = [...new Set([varImg, ...pool.filter((u) => color !== ALL && word && u.toLowerCase().includes(word))].filter(Boolean) as string[])];
     colors.push({
       color, skus: list.map((v) => v.sku), linkedCount: list.filter((v) => v.targetProductId).length, willGet: list.filter((v) => v.targetProductId && sendEnabled(v)).length, skippedSkus: list.filter((v) => v.targetProductId && !sendEnabled(v)).map((v) => `${v.sku}${v.listingStatus === 'UNLISTED' ? ' (unlisted)' : ' (Send OFF)'}`),
-      onTarget: imagesOf(t?.fields as any), onTargetFetchedAt: t?.fetchedAt ?? null,
+      onTarget: imagesOf(t?.fields as any), onTargetFetchedAt: t?.fetchedAt ?? null, liveCount: liveList.length,
+      unlistedCount: unlistedList.length, onTargetUnlisted: imagesOf(tu?.fields as any), unlistedSkus: unlistedList.map((v) => v.sku),
       plan: plan[color] ?? null, suggested: suggested.length ? suggested : pool.slice(0, 5),
     });
   }
