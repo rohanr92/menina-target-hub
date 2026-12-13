@@ -213,6 +213,25 @@ function useNewSizeRule(c: Ctx): boolean {
   return !!created && created >= since;
 }
 
+/**
+ * Title that came from Target (or was typed per SKU): with the new size rule, its size part follows the Size column.
+ * The old size text at the end ("7 - 7.5 US / 38 EU", "38 EU", "6.5", or the previous size) is replaced by the Size value.
+ */
+function titleFollowsSize(base: string, c: Ctx): string {
+  if (c.level === 'VAP' || !useNewSizeRule(c)) return base;
+  const sv = (c.v?.overrides as any)?.['child_variations.size'];
+  const size = String((sv && sv !== NONE ? (Array.isArray(sv) ? sv[0] : sv) : '') || c.size || '').split('|')[0].trim();
+  if (!size || !base) return base;
+  const esc = size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let t = base.trim()
+    .replace(/\s+\d+(?:[.,]\d+)?(?:\s*-\s*\d+(?:[.,]\d+)?)?\s*US(?:\s*\/\s*\d+(?:[.,]\d+)?\s*EU)?$/i, '')
+    .replace(/\s+\d+(?:[.,]\d+)?\s*EU$/i, '')
+    .replace(new RegExp('\\s+' + esc + '$', 'i'), '')
+    .replace(/\s+\d+(?:[.,]\d+)?$/, '')
+    .replace(/\s+(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-5]XL)$/, '');
+  return `${t} ${size}`;
+}
+
 function sizeTitle(tpl: string, c: Ctx): string {
   const vars = titleVars(c);
   if (!useNewSizeRule(c)) return renderTitle(tpl, vars); // classic rule: exactly as before
@@ -306,7 +325,7 @@ function resolve(key: string, rule: MappingRule | undefined, c: Ctx): string | u
     const pe = (c.p.overrides as any)?.[key];
     if (edited.includes(key) && pe !== undefined && pe !== null && pe !== '') { c.src = 'Your edit (all sizes & colors)'; return Array.isArray(pe) ? pe.join('|') : String(pe); }
     // existing Target item kept as it is on Target: only its own Target fields (plus your edits), never automatic extras
-    if (vov !== undefined && vov !== null && vov !== '') { c.src = (c.v?.overrides as any)?._from_target ? 'From Target (existing item)' : 'Override (this variant)'; return Array.isArray(vov) ? vov.join('|') : String(vov); }
+    if (vov !== undefined && vov !== null && vov !== '') { c.src = (c.v?.overrides as any)?._from_target ? 'From Target (existing item)' : 'Override (this variant)'; const sv0 = Array.isArray(vov) ? vov.join('|') : String(vov); return key === 'descriptions.title' ? titleFollowsSize(sv0, c) : sv0; }
     const pov = (c.p.overrides as any)?.[key];
     if (c.level === 'VAP' && pov !== undefined && pov !== null && pov !== '') { c.src = 'From Target (existing item)'; return Array.isArray(pov) ? pov.join('|') : String(pov); }
     if (c.level !== 'VAP' && pov !== undefined && pov !== null && pov !== '') {
@@ -317,7 +336,7 @@ function resolve(key: string, rule: MappingRule | undefined, c: Ctx): string | u
     c.src = 'Not on Target · not sent (Keep Target content)';
     return undefined;
   }
-  if (ov !== undefined && ov !== null && ov !== '') { c.src = vov !== undefined ? ((c.v?.overrides as any)?._from_target ? 'From Target (existing item)' : 'Override (this variant)') : ((c.p.overrides as any)?._from_target ? 'From Target (existing item)' : 'Override (this product)'); return Array.isArray(ov) ? ov.join('|') : String(ov); }
+  if (ov !== undefined && ov !== null && ov !== '') { c.src = vov !== undefined ? ((c.v?.overrides as any)?._from_target ? 'From Target (existing item)' : 'Override (this variant)') : ((c.p.overrides as any)?._from_target ? 'From Target (existing item)' : 'Override (this product)'); const sv0 = Array.isArray(ov) ? ov.join('|') : String(ov); return key === 'descriptions.title' ? titleFollowsSize(sv0, c) : sv0; }
   if (key === 'brands.name' && c.stage && c.forceBrand) { c.src = 'Stage rule (Target requires Valor Fitness)'; return c.forceBrand; }
   if (key === 'barcode.value' && c.stage && c.useMock && c.v?.mockBarcode) { c.src = `Stage test barcode (real: ${c.v.barcode || 'none'})`; return c.v.mockBarcode; }
   let val: string | undefined;
