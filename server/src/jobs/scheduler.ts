@@ -69,6 +69,8 @@ export function startScheduler() {
     await tick('returns', 60, s.ordersEnabled && s.returnsToShopify, syncReturnsToShopify);
     await tick('inventory', s.inventoryIntervalMin, s.inventoryEnabled || s.priceEnabled, reconcileInventoryAndPrice);
     await tick('item-status', s.statusIntervalMin, true, refreshPending);
+    // unlisted sizes that got stock in Shopify: relist on Target (Settings switch)
+    await tick('auto-relist', 5, s.autoRelistInStock, async () => (await import('../services/listing.js')).autoRelistInStock());
     // sizes updated while unlisted: unlist again as soon as Target approves the new version
     await tick('reunlist', 1, true, async () => (await import('../services/listing.js')).reunlistApproved());
     // alerts: late / due orders, orders not in Shopify, problems on open orders

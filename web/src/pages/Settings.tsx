@@ -226,6 +226,7 @@ function SyncForm({ s, reload }: { s: any; reload: () => void }) {
             <div className="small muted">Orders before {f.ordersCutoverAt ? dt(f.ordersCutoverAt) : 'the moment you turn on order pulling'} belong to the old integration: they are shown, never created in Shopify again.</div>
             <hr style={{ margin: '4px 0' }} />
             {chk('inventoryEnabled', 'Sync inventory to Target')}
+            {chk('autoRelistInStock', 'Relist unlisted sizes on Target when they get stock in Shopify (0 → 1+), also sizes unlisted in the hub')}
             {chk('priceEnabled', 'Sync prices to Target')}
             <Field label="Stock/price reconcile interval (minutes)"><input type="number" value={f.inventoryIntervalMin} onChange={(e) => set('inventoryIntervalMin', Number(e.target.value))} /></Field>
             <Field label="Item status check interval (minutes)"><input type="number" value={f.statusIntervalMin} onChange={(e) => set('statusIntervalMin', Number(e.target.value))} /></Field>

@@ -53,6 +53,13 @@ export async function reunlistApproved() {
       const st: any[] = cur?.product_statuses ?? [];
       const latest = st.find((s) => s.latest) ?? st[0];
       if (latest?.listing_status === 'APPROVED') {
+        // in stock and auto-relist on: keep it on sale instead of unlisting it again
+        const { getSync } = await import('../lib/settings.js');
+        if ((await getSync()).autoRelistInStock && Number(v.inventory ?? 0) > 0) {
+          const o: any = { ...((v.overrides as any) ?? {}) }; delete o._reunlist; delete o._send; delete o._unlisted_by_hub;
+          await db.update(schema.variants).set({ overrides: o, listingStatus: 'APPROVED', statusCheckedAt: new Date() }).where(eq(schema.variants.id, v.id));
+          continue;
+        }
         await T.unlistProduct(v.targetProductId!);
         await clear(v, { _send: false, _unlisted_by_hub: new Date().toISOString() }); unlisted++;
       } else if (latest?.listing_status === 'UNLISTED') { await clear(v); unlisted++; }
@@ -64,4 +71,21 @@ export async function reunlistApproved() {
     } catch { failed++; }
   }
   return { checked: rows.length, unlisted, rejected, waiting, failed };
+}
+
+/**
+ * Job (Settings › "Relist unlisted sizes when they get stock"): any size unlisted on Target whose Shopify stock is 1+
+ * is relisted (its own Target content sent back), then price and stock follow. Includes sizes unlisted in the hub.
+ */
+export async function autoRelistInStock(limit = 25) {
+  const { db, schema } = await import('../db/index.js');
+  const { sql } = await import('drizzle-orm');
+  const { relistTargetProduct } = await import('./items.js');
+  const rows = await db.select().from(schema.variants).where(sql`${schema.variants.targetProductId} IS NOT NULL AND ${schema.variants.listingStatus} = 'UNLISTED' AND COALESCE(${schema.variants.inventory}, 0) > 0 AND NOT (${schema.variants.overrides} ? '_reunlist') AND NOT (${schema.variants.overrides} ? '_relisting')`).limit(limit);
+  const done: any[] = [];
+  for (const v of rows) {
+    try { const r = await relistTargetProduct(v.targetProductId!, v.id); done.push({ sku: v.sku, inventory: v.inventory, status: r.status }); }
+    catch (e: any) { done.push({ sku: v.sku, error: e?.message ?? String(e) }); }
+  }
+  return { found: rows.length, done };
 }

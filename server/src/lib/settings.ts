@@ -42,6 +42,8 @@ export interface HubSettings {
 
 export interface SyncSettings {
   inventoryEnabled: boolean;
+  /** unlisted sizes that get stock in Shopify (0 -> 1+) are relisted on Target automatically */
+  autoRelistInStock: boolean;
   priceEnabled: boolean;
   inventoryIntervalMin: number;
   ordersEnabled: boolean;
@@ -88,6 +90,7 @@ export interface SyncSettings {
 
 export const defaultSync: SyncSettings = {
   inventoryEnabled: true,
+  autoRelistInStock: true,
   priceEnabled: true,
   inventoryIntervalMin: 30,
   ordersEnabled: false,
