@@ -538,6 +538,15 @@ export default function BulkEdit() {
       <PageHead title="Bulk mapping" sub="Every SKU in one grid. Fill Target fields one by one, select rows to set many at once, let Auto-map fill them from Shopify, or work in Excel and upload.">
         <Btn onClick={() => setAutoOpen(true)}>✨ Auto-map</Btn>
         <Btn kind="danger" onClick={() => setUnlistOpen(true)} title="Paste TCINs or barcodes and unlist them on Target">Unlist / relist by TCIN / barcode</Btn>
+        <Btn busy={busy === 'tsync'} title={sel.size ? 'Read the selected SKUs from Target and update the hub to match (your unsent edits are kept)' : 'Read every item from Target and update the hub to match: values, TCIN, status (also runs every night). Your unsent edits are kept.'}
+          onClick={() => run('tsync', async () => {
+            await post('/api/target-sync', sel.size ? { variantIds: [...sel] } : {});
+            let j: any = null;
+            for (;;) { await new Promise((r) => setTimeout(r, 2000)); j = await get('/api/target-sync'); if (!j || j.finished) break; toast(`Getting from Target… ${j.progress.done} / ${j.progress.total}`); }
+            reload();
+            if (j?.error) throw new Error(j.error);
+            return j?.result ?? j?.progress;
+          }, (r: any) => `From Target: ${r?.done ?? 0} read · ${r?.updated ?? 0} updated${r?.kept ? ` · ${r.kept} of your unsent edits kept` : ''}${r?.failed ? ` · ${r.failed} failed` : ''}`)}>⇣ Get from Target{sel.size ? ` (${sel.size})` : ''}</Btn>
         <Btn busy={busy === 'stat'} title="Reads every item's listing status from Target (also runs by itself every 3 hours)" onClick={() => run('stat', () => post('/api/products/refresh-all'), (r: any) => `Target status updated for ${r.updated} items`).then(reload)}>↻ Target status</Btn>
         <div className="menu-wrap">
           <Btn disabled={!typed} title={typed ? '' : 'Pick an item type tab first'} onClick={() => setSheetOpen(!sheetOpen)}>Download sheet ▾</Btn>

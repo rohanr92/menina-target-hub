@@ -5,7 +5,7 @@ import ExcelJS from 'exceljs';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import type { Attribute, Product, Variant } from '../db/schema.js';
-import { NONE, attrKey, buildProduct, detectOptions, detectTheme, loadTaxo, matchAllowed } from './builder.js';
+import { NONE, attrKey, buildProduct, detectOptions, detectTheme, loadTaxo, matchAllowed, previewTitle } from './builder.js';
 import { descriptionWithoutList, normalize, stripHtml } from './text.js';
 import { parseCsv, syncAttributes, syncValues } from './taxonomy.js';
 import { importAllowedItemTypes, refreshReport, requestReport } from './reports.js';
@@ -190,6 +190,12 @@ export async function buildRows(prods: Product[], vs: Variant[]): Promise<GridRo
           if (fam.group.bullets?.length) { for (const k of Object.keys(values)) if (k.startsWith('descriptions.bullets[')) delete values[k]; fam.group.bullets.forEach((b, i) => { values[`descriptions.bullets[${i + 1}]`] = b; }); }
         }
         for (const k of Object.keys(values)) sourceText[k] = fam && /parent_title|descriptions\.title|long_description|bullets|child_variations\.color/.test(k) ? 'Style group' : 'From Shopify';
+        // sizes not selected for Target: still show the title your rule would give them (brand + style + color + size)
+        if (!fam && typeId && theme !== 'SA') {
+          try { values['descriptions.title'] = await previewTitle(p, v); sourceText['descriptions.title'] = 'Title rule (preview: this size is not selected for Target)'; } catch { /* keep Shopify title */ }
+          const pt = (p.overrides as any)?.['descriptions.parent_title'];
+          if (pt && pt !== NONE) values['descriptions.parent_title'] = String(pt);
+        }
       }
       const sources: Record<string, string> = {};
       const keys = new Set([...Object.keys(values), ...Object.keys(v.overrides as any ?? {}), ...Object.keys(pOv)]);

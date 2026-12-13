@@ -244,6 +244,19 @@ function sizeTitle(tpl: string, c: Ctx): string {
   return `${t} ${size}`;
 }
 
+/** Title the rule gives a size that is not selected for Target (preview in Bulk edit; never sent as is). */
+export async function previewTitle(p: Product, v: Variant): Promise<string> {
+  const sync = await getSync();
+  const stage = (await getActiveEnv()) === 'stage';
+  const { sizeOption, colorOption } = detectOptions(p);
+  const c: Ctx = {
+    p, v, vs: [v], level: 'VC', theme: 'size and color', itemTypeName: '', stage, forceBrand: sync.stage.forceBrand, images: [], useMock: false,
+    titles: sync.titles, sizeValues: sync.sizeValues ?? {}, sizeKeys: [],
+    size: sizeOption ? String((v.options as any)?.[sizeOption] ?? '') : '', color: colorOption ? String((v.options as any)?.[colorOption] ?? '') : '',
+  } as Ctx;
+  return sizeTitle(sync.titles.child, c) || p.title;
+}
+
 /** Built-in defaults for core Target attributes (used when the rule is "auto"). */
 function autoValue(key: string, c: Ctx): string | undefined {
   const { p, v } = c;

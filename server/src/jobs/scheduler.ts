@@ -81,6 +81,8 @@ export function startScheduler() {
       const a = await getAlertSettings().catch(() => null);
       if (a?.slackWebhookUrl && a.dailySummaryHourUtc != null && new Date().getUTCHours() === a.dailySummaryHourUtc) await tick('daily-summary', 23 * 60, true, dailySummary);
     }
+    // nightly sync FROM Target (08:00 UTC = 3 am Miami): hub values, TCIN and status match Target; unsent edits kept
+    if (new Date().getUTCHours() === 8) await tick('target-sync', 20 * 60, true, async () => { const { syncFromTarget } = await import('../services/targetSync.js'); const r = await syncFromTarget(); return { read: r.done, updated: r.updated, kept: r.kept, failed: r.failed }; });
     // every item's listing status from Target, several times a day (Target has no push notifications)
     await tick('item-status-all', 180, true, refreshAllStatuses);
     await tick('reports', 2, true, refreshOpenReports);

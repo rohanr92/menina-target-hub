@@ -18,7 +18,13 @@ export default async function (app: FastifyInstance) {
     const job: PushJob = { startedAt: Date.now(), progress: { total: 0, done: 0, sent: 0, failed: 0 }, finished: false };
     pushJobs.set(id, job);
     pushImages(id, body, (p) => { job.progress = p; })
-      .then((r) => { job.result = r; })
+      .then(async (r) => {
+        job.result = r;
+        // re-read the sizes that got images so the hub's stored values match Target
+        const { db, schema } = await import('../db/index.js'); const { inArray } = await import('drizzle-orm');
+        const skus = (r.results ?? []).filter((x: any) => /sent/.test(x.action)).map((x: any) => x.sku).filter(Boolean);
+        if (skus.length) { const vs = await db.select({ id: schema.variants.id }).from(schema.variants).where(inArray(schema.variants.sku, skus)); (await import('../services/targetSync.js')).syncAfterSend(vs.map((v) => v.id)); }
+      })
       .catch((e) => { job.error = e?.message ?? String(e); })
       .finally(() => { job.finished = true; job.finishedAt = Date.now(); });
     return { started: true, job };

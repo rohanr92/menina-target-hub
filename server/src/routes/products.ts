@@ -137,6 +137,9 @@ export default async function (app: FastifyInstance) {
   });
   app.post('/api/target-catalog/sync', async () => runJob('target-catalog', syncTargetCatalog));
   app.post('/api/target-catalog/match', async () => matchTargetItems());
+  /** Sync FROM Target (button in Bulk mapping; also nightly and after each send). Body: { variantIds? , productIds? } */
+  app.post('/api/target-sync', async (req) => { const b = (req.body ?? {}) as any; const { startSync } = await import('../services/targetSync.js'); return startSync({ variantIds: b.variantIds, productIds: b.productIds }, b.variantIds?.length ? 'selected' : 'all'); });
+  app.get('/api/target-sync', async () => (await import('../services/targetSync.js')).syncStatus());
   app.post('/api/target-catalog/link', async (req) => linkMatches({ ids: (req.body as any)?.ids }));
   app.post('/api/target-catalog/import-unmatched', async () => {
     const r = await runJob('import-by-upc', importUnmatchedFromShopify);

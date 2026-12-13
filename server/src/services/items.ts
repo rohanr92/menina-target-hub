@@ -18,7 +18,7 @@ const tcinOf = (prod: any): string | undefined => {
   return t ? String(t) : undefined;
 };
 
-async function saveVariantFromTarget(variantId: string, prod: any) {
+export async function saveVariantFromTarget(variantId: string, prod: any) {
   const s = latestStatus(prod);
   // a relist is finished once Target shows it approved
   if (effectiveListing(prod) === 'APPROVED') {
@@ -35,7 +35,7 @@ async function saveVariantFromTarget(variantId: string, prod: any) {
   }).where(eq(schema.variants.id, variantId));
 }
 
-async function saveParentFromTarget(productId: string, prod: any) {
+export async function saveParentFromTarget(productId: string, prod: any) {
   const s = latestStatus(prod);
   await db.update(schema.products).set({
     targetParentId: prod.id ?? undefined,
@@ -194,6 +194,8 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
       await enqueue('price', v.id); await enqueue('inventory', v.id);
       if (hasPolicy && results.some((r) => r.sku === v.sku && r.action === 'created')) await enqueue('logistics', v.id);
     }
+    // re-read what was sent so the hub matches Target (values, TCIN, status)
+    import('./targetSync.js').then(({ syncAfterSend }) => syncAfterSend(fresh.filter((x) => x.targetProductId && sentIds.has(x.id)).map((x) => x.id))).catch(() => null);
     return problem ? { ok: false, error: problem, results, issues: built.issues } : { ok: true, results, issues: built.issues };
   } catch (e: any) {
     const msg = e?.message ?? String(e);
