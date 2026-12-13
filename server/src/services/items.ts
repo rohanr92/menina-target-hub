@@ -46,7 +46,7 @@ export async function saveParentFromTarget(productId: string, prod: any) {
   }).where(eq(schema.products.id, productId));
 }
 
-export interface PushOptions { allowWarnings?: boolean; force?: boolean; onlyNew?: boolean; onlyVariantIds?: string[] }
+export interface PushOptions { allowWarnings?: boolean; force?: boolean; onlyNew?: boolean; onlyVariantIds?: string[]; onProgress?: (p: { done: number; total: number; last?: string }) => void }
 
 import { effectiveListing, isUnlisted, sendEnabled } from './listing.js';
 export { sendEnabled };
@@ -109,6 +109,10 @@ export async function pushProduct(productId: string, opts: PushOptions = {}) {
   const vs = await db.select().from(schema.variants).where(inArray(schema.variants.productId, familyIds));
   const byId = new Map(vs.map((v) => [v.id, v]));
   const results: any[] = [...skipped];
+  // progress for the page (bar + time left): every result row is one finished SKU (or the parent)
+  const totalItems = skipped.length + built.items.length + (built.parent ? 1 : 0);
+  opts.onProgress?.({ done: results.length, total: totalItems });
+  results.push = function (...a: any[]) { const n = Array.prototype.push.apply(this, a); opts.onProgress?.({ done: Math.min(this.length, totalItems), total: totalItems, last: a[a.length - 1]?.sku }); return n; };
   try {
     if (!built.parent) {
       for (const it of built.items) {

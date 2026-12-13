@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, get, post } from '../lib/api';
 import { money } from '../lib/format';
 import { Btn, Card, Loading, Modal, PageHead, Status, useAction, useLoad, useToast } from '../components/ui';
+import { JobProgress, useJob } from '../components/JobProgress';
 
 type Col = { key: string; name: string; type: string; section: string; required: boolean; maxSelections: number; attrId: string | null; values: string[] | null; valueCount: number; description: string | null };
 type Row = {
@@ -484,6 +485,7 @@ export default function BulkEdit() {
   const [bulkNonce, setBulkNonce] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useAction();
+  const { job, runJob } = useJob();
   const toast = useToast();
 
   // pick a sensible first tab: the item type with most products, else "no item type"
@@ -535,6 +537,7 @@ export default function BulkEdit() {
   const tabList: any[] = tabs.data ?? [];
   return (
     <div className="page page-wide">
+      <JobProgress job={job} />
       <PageHead title="Bulk mapping" sub="Every SKU in one grid. Fill Target fields one by one, select rows to set many at once, let Auto-map fill them from Shopify, or work in Excel and upload.">
         <Btn onClick={() => setAutoOpen(true)}>✨ Auto-map</Btn>
         <Btn kind="danger" onClick={() => setUnlistOpen(true)} title="Paste TCINs or barcodes and unlist them on Target">Unlist / relist by TCIN / barcode</Btn>
@@ -633,7 +636,7 @@ export default function BulkEdit() {
             const ids = [...new Set(on.map((r) => r.productId))];
             if (!on.length) throw new Error('All selected SKUs have Send off (unlisted on Target or switched off).');
             if (!confirm(`Send ${on.length} SKU(s) of ${ids.length} product(s) to Target now?${off ? `\n\n${off} selected SKU(s) have Send off (unlisted or switched off) and will NOT be sent.` : ''}`)) return null;
-            return post('/api/products/push-many', { ids, variantIds: on.map((r) => r.variantId) });
+            return runJob(() => post('/api/products/push-many', { ids, variantIds: on.map((r) => r.variantId), async: true }), `Sending ${on.length} SKU(s) to Target`);
           }, (r: any) => (r ? `${r.reduce((a: number, x: any) => a + (x.sent ?? 0), 0)} SKU(s) sent · ${r.reduce((a: number, x: any) => a + (x.skipped?.length ?? 0), 0)} skipped · ${r.filter((x: any) => x.blocked).length} blocked by errors · ${r.filter((x: any) => x.error).length} failed${r.find((x: any) => x.error) ? `: ${r.find((x: any) => x.error).error}` : ''}` : 'Cancelled')).then(reload)}>{busy === 'push' ? 'Sending…' : 'Send to Target'}</button>
           <button className="btn sm" onClick={() => setSel(new Set())}>Clear</button>
         </div>

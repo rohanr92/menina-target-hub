@@ -187,21 +187,37 @@ export default async function (app: FastifyInstance) {
     return db.query.variants.findFirst({ where: eq(schema.variants.id, id) });
   });
 
+  // async: true = run in the background and return { job } at once; the page polls /api/jobs/:id (progress bar, time left)
   app.post('/api/products/:id/push', async (req) => {
-    const { force, onlyNew } = (req.body ?? {}) as { force?: boolean; onlyNew?: boolean };
-    return pushProduct((req.params as any).id, { force, onlyNew });
+    const { force, onlyNew, async: bg } = (req.body ?? {}) as { force?: boolean; onlyNew?: boolean; async?: boolean };
+    const id = (req.params as any).id;
+    if (!bg) return pushProduct(id, { force, onlyNew });
+    const { startJob } = await import('../services/jobs.js');
+    return { job: startJob('push', 'Sending to Target', (progress) => pushProduct(id, { force, onlyNew, onProgress: progress })) };
   });
-  app.post('/api/products/push-many', async (req) => {
-    const { ids, variantIds } = req.body as { ids: string[]; variantIds?: string[] };
+  const pushMany = async (ids: string[], variantIds: string[] | undefined, progress?: (p: any) => void) => {
     const out: any[] = [];
     const leads: string[] = [];
     for (const id of ids ?? []) { const l = await leadOf(id); if (!leads.includes(l)) leads.push(l); } // a style group is sent once, as one family
-    for (const id of leads) out.push({ id, ...(await pushProduct(id, { onlyVariantIds: variantIds })) });
+    // overall progress across products: finished SKUs of earlier products + the current product's
+    let base = 0; const totals = new Map<string, number>();
+    for (const id of leads) {
+      const r = await pushProduct(id, { onlyVariantIds: variantIds, onProgress: (p) => { totals.set(id, p.total); const total = [...totals.values()].reduce((a, b) => a + b, 0) + Math.max(0, (variantIds?.length ?? 0) - [...totals.values()].reduce((a, b) => a + b, 0)); progress?.({ done: base + p.done, total: Math.max(total, base + p.done), last: p.last }); } });
+      base += totals.get(id) ?? (r.results?.length ?? 0);
+      out.push({ id, ...r });
+    }
     return out.map((r) => ({
       id: r.id, ok: r.ok, blocked: (r as any).blocked, error: (r as any).error, errors: r.issues?.filter((i: any) => i.level === 'error').length,
       sent: (r.results ?? []).filter((x: any) => x.action !== 'skipped').length, skipped: (r.results ?? []).filter((x: any) => x.action === 'skipped'),
     }));
+  };
+  app.post('/api/products/push-many', async (req) => {
+    const { ids, variantIds, async: bg } = req.body as { ids: string[]; variantIds?: string[]; async?: boolean };
+    if (!bg) return pushMany(ids, variantIds);
+    const { startJob } = await import('../services/jobs.js');
+    return { job: startJob('push-many', 'Sending to Target', (progress) => { progress({ total: variantIds?.length ?? 0 }); return pushMany(ids, variantIds, progress); }) };
   });
+  app.get('/api/jobs/:id', async (req) => (await import('../services/jobs.js')).getJob((req.params as any).id));
   app.post('/api/products/:id/refresh', async (req) => refreshProductStatus((req.params as any).id));
   app.post('/api/products/refresh-all', async () => runJob('catalog-refresh', refreshAllStatuses));
 
