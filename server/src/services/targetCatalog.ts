@@ -129,7 +129,15 @@ export async function linkMatches(opts: { ids?: string[] } = {}) {
     }
     if (!t.matchedVariantId) continue;
     const v = await db.query.variants.findFirst({ where: eq(schema.variants.id, t.matchedVariantId) });
-    if (!v || (v.targetProductId && v.targetProductId !== t.id)) { skipped++; continue; }
+    if (!v) { skipped++; continue; }
+    if (v.targetProductId && v.targetProductId !== t.id) {
+      // Same barcode on two Target items: an old dead one (unlisted / rejected) and a new live one.
+      // Move the link to the live item so the hub shows (and sends to) what is really on Target.
+      const cur = await db.query.targetItems.findFirst({ where: eq(schema.targetItems.id, v.targetProductId) });
+      const dead = !cur || cur.listingStatus === 'UNLISTED' || cur.listingStatus === 'REJECTED';
+      const live = t.listingStatus === 'APPROVED' || t.listingStatus === 'PENDING';
+      if (!(dead && live)) { skipped++; continue; }
+    }
     await db.update(schema.variants).set({ targetProductId: t.id, tcin: t.tcin, listingStatus: t.listingStatus, validationStatus: t.validationStatus, statusCheckedAt: new Date() }).where(eq(schema.variants.id, v.id));
     // adopt Target's item type for the product when it has none yet
     const p = await db.query.products.findFirst({ where: eq(schema.products.id, v.productId) });
