@@ -517,7 +517,7 @@ export default function BulkEdit() {
   const selRows = rows.filter((r) => sel.has(r.variantId));
   const { pricing, reloadPricing } = usePricing(rows.map((r) => r.variantId));
   const setPrice = (ids: string[], body: any) => run('price', () => post('/api/pricing/set', { variantIds: ids, ...body }),
-    (r: any) => `Target price saved for ${r.updated} SKU(s)${r.priceSyncOn ? (r.queued ? ` · ${r.queued} going to Target now` : '') : ' · price sync is OFF, nothing sent yet'}`).then(reloadPricing);
+    (r: any) => `Target price saved for ${r.updated} SKU(s)${r.priceSyncOn ? (r.queued ? ` · ${r.queued} going to Target now${r.unlistedSent ? ` (${r.unlistedSent} unlisted, they stay unlisted)` : ''}` : '') : ' · price sync is OFF, nothing sent yet'}`).then(() => setTimeout(reloadPricing, 4000)).then(reloadPricing);
   const priceSheet = (only: boolean) => run('psheet', () => download('/api/pricing/sheet/download', only ? { variantIds: [...sel] } : {}), (n: string) => `Downloaded ${n}`).then(() => setPriceMenu(false));
 
   const reload = () => { grid.reload(); tabs.reload(); types.reload(); };
@@ -565,6 +565,7 @@ export default function BulkEdit() {
               <button onClick={() => priceSheet(false)}>Download all SKUs on Target</button>
               <button disabled={!sel.size} onClick={() => priceSheet(true)}>Download selected SKUs ({sel.size})</button>
               <button onClick={() => { setPriceMenu(false); setPriceUpload(true); }}>Upload price sheet…</button>
+              <button onClick={() => { setPriceMenu(false); run('rprice', () => post('/api/pricing/read-target', { variantIds: (sel.size ? [...sel] : rows.map((r) => r.variantId)) }), (r: any) => `Read ${r.read} price(s) from Target${r.failed ? ` · ${r.failed} failed` : ''}`).then(reloadPricing); }}>↻ Read prices from Target ({sel.size || rows.length} SKUs)</button>
             </div>
           )}
         </div>

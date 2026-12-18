@@ -10,9 +10,10 @@ import { getSync } from '../lib/settings.js';
 import { computePrice, priceIssues } from './builder.js';
 import { normBarcode } from './targetCatalog.js';
 import { enqueue } from './sync.js';
+import * as T from '../target/api.js';
 
 export type PriceFrom = 'shopify' | 'custom' | 'down' | 'up';
-export type Discount = { type: 'percent' | 'fixed'; value: number } | null;
+export type Discount = { type: 'percent' | 'fixed' | 'nosale'; value: number } | null;
 const bad = (m: string) => Object.assign(new Error(m), { statusCode: 400 });
 const num = (x: any) => (x === null || x === undefined || x === '' ? null : Number(String(x).replace(/[$,%\s]/g, '')));
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -32,11 +33,13 @@ export async function pricingOf(v: Variant) {
     target, // { list_price, offer_price?, map_price? } that the hub sends
     issues: priceIssues(target),
     lastSent: v.lastPriceSent ?? null, lastSentAt: v.lastPriceSentAt ?? null,
+    onTarget: (ov._target_price ?? null) as { list_price: number | null; offer_price: number | null; map_price: number | null; at: string } | null, // read from Target
+    unlisted: v.listingStatus === 'UNLISTED',
   };
 }
 
 /** Change price source and/or discount for SKUs; queues a price update to Target when price sync is on. */
-export async function setPricing(ids: string[], b: { from?: PriceFrom; value?: any; discount?: Discount | 'none' }) {
+export async function setPricing(ids: string[], b: { from?: PriceFrom; value?: any; discount?: Discount | 'none'; includeUnlisted?: boolean }) {
   if (!ids.length) throw bad('Select at least one SKU');
   const from = b.from;
   if (from && !['shopify', 'custom', 'down', 'up'].includes(from)) throw bad('Price from must be shopify, custom, down or up');
@@ -45,6 +48,7 @@ export async function setPricing(ids: string[], b: { from?: PriceFrom; value?: a
   if ((from === 'down' && !(value! > 0 && value! < 90)) || (from === 'up' && !(value! > 0 && value! < 500))) throw bad(from === 'down' ? '% lower must be between 1 and 89' : '% higher must be between 1 and 499');
   let disc: Discount | undefined;
   if (b.discount === 'none' || b.discount === null) disc = null;
+  else if (b.discount && b.discount.type === 'nosale') disc = { type: 'nosale', value: 0 };
   else if (b.discount) {
     const dv = num(b.discount.value);
     if (b.discount.type === 'percent' && !(dv! > 0 && dv! < 90)) throw bad('Discount % must be between 1 and 89');
@@ -64,8 +68,17 @@ export async function setPricing(ids: string[], b: { from?: PriceFrom; value?: a
   }
   const sync = await getSync();
   let queued = 0;
-  if (sync.priceEnabled) for (const v of vs) if (v.targetProductId) { await enqueue('price', v.id, { force: true }); queued++; }
-  return { updated: vs.length, queued, priceSyncOn: sync.priceEnabled };
+  // unlisted sizes: the price is sent too when asked (default), they stay unlisted (stock stays 0)
+  const withUnlisted = b.includeUnlisted !== false;
+  let unlistedSent = 0;
+  if (sync.priceEnabled) for (const v of vs) {
+    if (!v.targetProductId) continue;
+    const unl = v.listingStatus === 'UNLISTED';
+    if (unl && !withUnlisted) continue;
+    await enqueue('price', v.id, { force: true, unlisted: unl });
+    queued++; if (unl) unlistedSent++;
+  }
+  return { updated: vs.length, queued, unlistedSent, priceSyncOn: sync.priceEnabled };
 }
 
 // ------------------------------------------------------------------ price sheet
@@ -102,7 +115,7 @@ export async function exportPriceSheet(variantIds?: string[]) {
       num(v.price), num(v.compareAtPrice),
       FROM_LABEL[p.from], p.value,
       p.target?.list_price ?? null, d?.type === 'percent' ? d.value : null, d ? (p.target?.offer_price ?? null) : null,
-      last?.list_price ?? null, last?.offer_price ?? null,
+      (p.onTarget ?? last)?.list_price ?? null, (p.onTarget ?? last)?.offer_price ?? null,
     ]);
   }
   const n = vs.length + 1;
@@ -115,7 +128,8 @@ export async function exportPriceSheet(variantIds?: string[]) {
     'Each row needs one of: SKU, TCIN or UPC. You can also upload your own sheet with just those columns plus the ones you want to change.',
     'Price from: Shopify price (Target follows Shopify) · Custom price (Value = the $ price on Target) · % lower / % higher (Value = % below / above the Shopify price).',
     'Discount: Percent off (e.g. 20 = 20% off the Target price) OR Discount price (the sale price in $). If both are filled, Discount price is used.',
-    'Leave the discount columns empty to keep the current discount. Put 0 in Percent off to remove a discount.',
+    'Leave the discount columns empty to keep the current discount. Put 0 in Percent off to remove your discount. Write "no sale" to stop every sale price on Target (also a Shopify sale).',
+    'Unlisted sizes: when you tick "also update unlisted sizes" on upload, their price is updated on Target too and they stay unlisted.',
     'Nothing is changed until you check the preview and click Apply in the hub. Shopify prices are never changed.',
   ].forEach((t) => help.addRow([t]));
   return Buffer.from(await wb.xlsx.writeBuffer());
@@ -175,9 +189,13 @@ export async function readPriceSheet(buf: Buffer) {
     if (from && from !== 'shopify' && !(val! > 0)) { problems.push(`Row ${i} (${code}): ${FROM_LABEL[from]} needs a Value`); continue; }
     if (from && !(from === cur.from && (from === 'shopify' || val === cur.value))) { plan.from = from; plan.value = from === 'shopify' ? null : val; }
     // discount
-    const pct = cPct ? num(cell(row.getCell(cPct))) : null;
-    const dp = cDisc ? num(cell(row.getCell(cDisc))) : null;
-    if (dp != null && dp > 0) plan.discount = { type: 'fixed', value: dp };
+    const rawPct = cPct ? String(cell(row.getCell(cPct)) ?? '').trim().toLowerCase() : '';
+    const rawDp = cDisc ? String(cell(row.getCell(cDisc)) ?? '').trim().toLowerCase() : '';
+    const noSale = /^(no sale|stop|stop sale|none)$/.test(rawPct) || /^(no sale|stop|stop sale|none)$/.test(rawDp);
+    const pct = noSale ? null : cPct ? num(cell(row.getCell(cPct))) : null;
+    const dp = noSale ? null : cDisc ? num(cell(row.getCell(cDisc))) : null;
+    if (noSale) plan.discount = { type: 'nosale', value: 0 };
+    else if (dp != null && dp > 0) plan.discount = { type: 'fixed', value: dp };
     else if (pct != null && pct > 0) plan.discount = { type: 'percent', value: pct };
     else if (pct === 0 || dp === 0) plan.discount = 'none';
     if (plan.discount && plan.discount !== 'none' && plan.discount.type === 'percent' && !(plan.discount.value < 90)) { problems.push(`Row ${i} (${code}): Percent off must be below 90`); continue; }
@@ -198,11 +216,34 @@ export async function readPriceSheet(buf: Buffer) {
 }
 
 /** Save the changes read from a price sheet. */
-export async function applyPriceSheet(changes: Plan[]) {
-  let updated = 0, queued = 0;
+export async function applyPriceSheet(changes: Plan[], opts: { includeUnlisted?: boolean } = {}) {
+  let updated = 0, queued = 0, unlistedSent = 0;
   for (const c of changes ?? []) {
-    const r = await setPricing([c.variantId], { from: c.from, value: c.value, discount: c.discount });
-    updated += r.updated; queued += r.queued;
+    const r = await setPricing([c.variantId], { from: c.from, value: c.value, discount: c.discount, includeUnlisted: opts.includeUnlisted !== false });
+    updated += r.updated; queued += r.queued; unlistedSent += r.unlistedSent;
   }
-  return { updated, queued, priceSyncOn: (await getSync()).priceEnabled };
+  return { updated, queued, unlistedSent, priceSyncOn: (await getSync()).priceEnabled };
+}
+
+/** Read the prices Target has now for these SKUs (and remember them for the hub's Target price column). */
+const pnum = (x: any) => (x === null || x === undefined || x === '' || isNaN(Number(x)) ? null : Number(x));
+export function priceFromTarget(d: any) {
+  const x = d?.price ?? d ?? {};
+  return { list_price: pnum(x.list_price), offer_price: pnum(x.offer_price), map_price: pnum(x.map_price), at: new Date().toISOString() };
+}
+export async function readTargetPrices(ids: string[]) {
+  const vs = (await db.select().from(schema.variants).where(inArray(schema.variants.id, ids.slice(0, 500)))).filter((v) => v.targetProductId);
+  let read = 0, failed = 0, next = 0;
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (next < vs.length) {
+      const v = vs[next++];
+      try {
+        const tp = priceFromTarget(await T.getPrice(v.targetProductId!));
+        const fresh = await db.query.variants.findFirst({ where: eq(schema.variants.id, v.id) });
+        await db.update(schema.variants).set({ overrides: { ...((fresh?.overrides as any) ?? {}), _target_price: tp } }).where(eq(schema.variants.id, v.id));
+        read++;
+      } catch { failed++; }
+    }
+  }));
+  return { read, failed };
 }

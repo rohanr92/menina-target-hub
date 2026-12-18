@@ -11,16 +11,17 @@ import { sendEnabled } from './listing.js';
 
 export type TaskKind = 'price' | 'inventory' | 'logistics';
 
-export async function enqueue(kind: TaskKind, variantId: string, opts: { force?: boolean } = {}) {
+export async function enqueue(kind: TaskKind, variantId: string, opts: { force?: boolean; unlisted?: boolean } = {}) {
   const dedupKey = `${kind}:${variantId}`;
   // pending task: run it now. running task: flag a re-run so a change that arrives mid-push isn't lost.
-  await db.insert(schema.syncTasks).values({ kind, variantId, dedupKey, result: opts.force ? { force: true } : null })
+  const flags = opts.force || opts.unlisted ? { ...(opts.force ? { force: true } : {}), ...(opts.unlisted ? { unlisted: true } : {}) } : null;
+  await db.insert(schema.syncTasks).values({ kind, variantId, dedupKey, result: flags })
     .onConflictDoUpdate({
       target: schema.syncTasks.dedupKey,
       set: {
         runAfter: sql`CASE WHEN ${schema.syncTasks.status} = 'pending' THEN now() ELSE ${schema.syncTasks.runAfter} END`,
         rerun: sql`${schema.syncTasks.status} = 'running'`,
-        ...(opts.force ? { result: { force: true } } : {}),
+        ...(flags ? { result: flags } : {}),
       },
     });
 }
@@ -123,7 +124,9 @@ async function runTask(task: typeof schema.syncTasks.$inferSelect) {
 
   // Send OFF (or unlisted on Target): no price, no logistics; stock is sent as 0 so it cannot be sold
   const sendOn = sendEnabled(v) || !!(v.overrides as any)?._relisting; // relisting: price & stock go while Target reviews
-  if (!sendOn && task.kind === 'price') return { skipped: v.listingStatus === 'UNLISTED' ? 'unlisted on Target: price not sent' : 'Send is OFF: price not sent' };
+  // a price you set for an unlisted size (Bulk mapping / price sheet with "also unlisted sizes") is sent; it stays unlisted
+  const unlistedPrice = task.kind === 'price' && (task.result as any)?.unlisted === true && v.listingStatus === 'UNLISTED';
+  if (!sendOn && task.kind === 'price' && !unlistedPrice) return { skipped: v.listingStatus === 'UNLISTED' ? 'unlisted on Target: price not sent' : 'Send is OFF: price not sent' };
   if (!sendOn && task.kind === 'logistics') return { skipped: 'Send is OFF' };
   if (task.kind === 'price') {
     const price = await computePrice(v);

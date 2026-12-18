@@ -7,7 +7,8 @@ import { Btn, Modal } from './ui';
 export type Pricing = {
   from: 'shopify' | 'custom' | 'down' | 'up'; value: number | null;
   manual: { list_price: number; offer_price: number | null } | null;
-  discount: { type: 'percent' | 'fixed'; value: number } | null;
+  discount: { type: 'percent' | 'fixed' | 'nosale'; value: number } | null;
+  onTarget: { list_price: number | null; offer_price: number | null; map_price: number | null; at: string } | null; unlisted: boolean;
   promo: any; target: { list_price: number; offer_price?: number; map_price?: number } | null;
   issues: string[]; lastSent: { list_price: number; offer_price?: number } | null;
 };
@@ -23,13 +24,13 @@ export function usePricing(ids: string[]) {
   return { pricing: data, reloadPricing: load };
 }
 
-type SetBody = { from?: Pricing['from']; value?: any; discount?: { type: 'percent' | 'fixed'; value: number } | 'none' };
+type SetBody = { from?: Pricing['from']; value?: any; discount?: { type: 'percent' | 'fixed' | 'nosale'; value: number } | 'none' };
 
 /** The 4 cells of one row (or of the "selected" row when bulk). */
 export function PriceCells({ p, bulk, onSet }: { p?: Pricing; bulk?: boolean; onSet: (b: SetBody) => void }) {
   const [from, setFrom] = useState<Pricing['from'] | ''>(bulk ? '' : p?.from ?? 'shopify');
   const [val, setVal] = useState<string>(bulk ? '' : p?.value != null ? String(p.value) : '');
-  const [dType, setDType] = useState<'none' | 'percent' | 'fixed'>(bulk ? 'none' : p?.discount?.type ?? 'none');
+  const [dType, setDType] = useState<'none' | 'percent' | 'fixed' | 'nosale'>(bulk ? 'none' : p?.discount?.type ?? 'none');
   const [dVal, setDVal] = useState<string>(bulk ? '' : p?.discount ? String(p.discount.value) : '');
   useEffect(() => {
     if (bulk || !p) return;
@@ -43,11 +44,14 @@ export function PriceCells({ p, bulk, onSet }: { p?: Pricing; bulk?: boolean; on
   };
   const commitDisc = (t = dType, v = dVal) => {
     if (t === 'none') { if (bulk || p?.discount) onSet({ discount: 'none' }); return; }
+    if (t === 'nosale') { onSet({ discount: { type: 'nosale', value: 0 } }); return; }
     if (Number(v) > 0) onSet({ discount: { type: t, value: Number(v) } });
   };
   const unit = from === 'custom' ? '$' : from === 'down' || from === 'up' ? '%' : '';
   const t = p?.target;
-  const differs = !bulk && p?.lastSent && t && (p.lastSent.list_price !== t.list_price || (p.lastSent.offer_price ?? null) !== (t.offer_price ?? null));
+  const now = p?.onTarget ?? (p?.lastSent ? { list_price: p.lastSent.list_price, offer_price: p.lastSent.offer_price ?? null, map_price: null, at: '' } : null); // what Target has
+  const off = (l: any, o: any) => (l && o && o < l ? Math.round((1 - o / l) * 100) : 0);
+  const differs = !bulk && now && t && (now.list_price !== t.list_price || (now.offer_price ?? null) !== (t.offer_price ?? null));
   return (
     <>
       <td>
@@ -68,18 +72,22 @@ export function PriceCells({ p, bulk, onSet }: { p?: Pricing; bulk?: boolean; on
       <td className="num" style={{ whiteSpace: 'nowrap' }}>
         {bulk ? <span className="small muted">—</span> : <>
           <b>{usd(t?.list_price)}</b>
-          {t?.offer_price != null && <div className="small" style={{ color: '#b91c1c' }}>sale {usd(t.offer_price)}</div>}
+          {t?.offer_price != null && <div className="small" style={{ color: '#b91c1c' }}>sale {usd(t.offer_price)} <b>−{off(t.list_price, t.offer_price)}%</b></div>}
+          {t?.map_price != null && <div className="small muted">MAP {usd(t.map_price)}</div>}
           {p?.promo && <div className="small" style={{ color: '#7c3aed' }}>promotion running</div>}
-          {differs && <div className="small muted" title="What Target has now (last price the hub sent)">on Target {usd(p!.lastSent!.list_price)}{p!.lastSent!.offer_price ? ` / ${usd(p!.lastSent!.offer_price)}` : ''}</div>}
+          {p?.unlisted && <div className="small muted" title="Unlisted on Target: the price is still updated when you change it here, the size stays unlisted">unlisted</div>}
+          {now && <div className={`small ${differs ? 'warn' : 'muted'}`} title={p?.onTarget ? `Read from Target ${new Date(p.onTarget.at).toLocaleString()}` : 'Last price the hub sent to Target'}>
+            {differs ? 'Target now ' : 'on Target ✓ '}{usd(now.list_price)}{now.offer_price ? ` · sale ${usd(now.offer_price)} −${off(now.list_price, now.offer_price)}%` : ''}</div>}
           {p?.issues?.length ? <div className="small bad" title={p.issues.join('\n')}>check price</div> : null}
         </>}
       </td>
       <td>
         <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
-          <select className="cell" style={{ width: 118 }} value={dType} onChange={(e) => { const x = e.target.value as any; setDType(x); if (x === 'none') { setDVal(''); commitDisc('none', ''); } else if (Number(dVal) > 0) commitDisc(x, dVal); }}>
-            <option value="none">{bulk ? 'Discount…' : 'No discount'}</option><option value="percent">% off</option><option value="fixed">Sale $</option>
+          <select className="cell" style={{ width: 118 }} value={dType} title="% off or Sale $ = your sale price on Target · Stop sale = no sale price at all, also when Shopify has one"
+            onChange={(e) => { const x = e.target.value as any; setDType(x); if (x === 'none' || x === 'nosale') { setDVal(''); commitDisc(x, ''); } else if (Number(dVal) > 0) commitDisc(x, dVal); }}>
+            <option value="none">{bulk ? 'Discount…' : 'No discount'}</option><option value="percent">% off</option><option value="fixed">Sale $</option><option value="nosale">Stop sale</option>
           </select>
-          <input className="cell" style={{ width: 70 }} type="number" min="0" step="0.01" disabled={dType === 'none'} value={dType === 'none' ? '' : dVal}
+          <input className="cell" style={{ width: 70 }} type="number" min="0" step="0.01" disabled={dType === 'none' || dType === 'nosale'} value={dType === 'none' || dType === 'nosale' ? '' : dVal}
             placeholder={dType === 'percent' ? '%' : dType === 'fixed' ? '$' : ''}
             onChange={(e) => setDVal(e.target.value)} onBlur={() => commitDisc(dType, dVal)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
         </div>
@@ -95,6 +103,7 @@ export function PriceSheetUpload({ onClose, onDone }: { onClose: () => void; onD
   const [prev, setPrev] = useState<any>(null);
   const [done, setDone] = useState<any>(null);
   const [drag, setDrag] = useState(false);
+  const [withUnlisted, setWithUnlisted] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const read = async (f: File) => {
     setErr(''); setBusy('read');
@@ -103,7 +112,7 @@ export function PriceSheetUpload({ onClose, onDone }: { onClose: () => void; onD
   };
   const apply = async () => {
     setErr(''); setBusy('apply');
-    try { setDone(await post('/api/pricing/sheet/apply', { changes: prev.changes })); onDone(); }
+    try { setDone(await post('/api/pricing/sheet/apply', { changes: prev.changes, includeUnlisted: withUnlisted })); onDone(); }
     catch (e: any) { setErr(e?.message ?? String(e)); } finally { setBusy(''); }
   };
   return (
@@ -141,6 +150,10 @@ export function PriceSheetUpload({ onClose, onDone }: { onClose: () => void; onD
                     </tr>))}</tbody></table>
               </div>
             ) : <div className="small">Nothing to change: the sheet matches what the hub already has.</div>}
+            <label className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <input type="checkbox" checked={withUnlisted} onChange={(e) => setWithUnlisted(e.target.checked)} />
+              <span className="small"><b>Also update unlisted sizes on Target</b> · their new price is sent, they stay unlisted (so every size of a product shows the same price when you list it again)</span>
+            </label>
             <div className="row between">
               <Btn onClick={() => setPrev(null)}>Choose another file</Btn>
               <Btn kind="primary" disabled={!prev.changes.length} busy={busy === 'apply'} onClick={apply}>Apply {prev.changes.length} change(s)</Btn>
@@ -149,7 +162,7 @@ export function PriceSheetUpload({ onClose, onDone }: { onClose: () => void; onD
         )}
         {done && (
           <>
-            <div>Saved for <b>{done.updated}</b> SKU(s). {done.priceSyncOn ? <><b>{done.queued}</b> price update(s) are going to Target now.</> : 'Price sync is OFF in Settings, so nothing was sent to Target yet.'}</div>
+            <div>Saved for <b>{done.updated}</b> SKU(s). {done.priceSyncOn ? <><b>{done.queued}</b> price update(s) are going to Target now{done.unlistedSent ? <>, including <b>{done.unlistedSent}</b> unlisted size(s) that stay unlisted</> : ''}.</> : 'Price sync is OFF in Settings, so nothing was sent to Target yet.'}</div>
             <div className="small muted">Shopify prices were not changed.</div>
             <div className="row between"><span /><Btn kind="primary" onClick={onClose}>Done</Btn></div>
           </>

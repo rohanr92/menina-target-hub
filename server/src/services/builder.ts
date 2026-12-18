@@ -670,9 +670,10 @@ function validateContent(r: BuildResult, contentAttrs: Attribute[], kept: Set<st
 export async function computePrice(v: Variant) {
   const base0 = await basePrice(v);
   // discount you set in the hub (Bulk mapping › Discount, or the price sheet): sale price on Target, list price unchanged
-  const dc = (v.overrides as any)?._discount as { type: 'percent' | 'fixed'; value: number } | undefined;
+  const dc = (v.overrides as any)?._discount as { type: 'percent' | 'fixed' | 'nosale'; value: number } | undefined;
   let base = base0;
-  if (base0 && dc && Number(dc.value) > 0) {
+  if (base0 && dc?.type === 'nosale') base = { list_price: base0.list_price, ...(base0.map_price != null ? { map_price: base0.map_price } : {}) }; // stop any sale (also a Shopify one)
+  else if (base0 && dc && Number(dc.value) > 0) {
     const sale = dc.type === 'percent' ? Math.round(base0.list_price * (1 - Number(dc.value) / 100) * 100) / 100 : Math.round(Number(dc.value) * 100) / 100;
     if (sale > 0 && sale < base0.list_price) base = { list_price: base0.list_price, offer_price: sale, ...(base0.map_price != null ? { map_price: Math.min(base0.map_price, sale) } : {}) };
   }
@@ -701,7 +702,11 @@ async function basePrice(v: Variant) {
   }
   // price rule for this SKU (Price & inventory › Price rule): fixed price, or Shopify price ± %
   const pr = ov?._price_rule as { mode: 'percent' | 'fixed'; value: number } | undefined;
-  if (pr?.mode === 'fixed' && Number(pr.value) > 0) { const x = round(Number(pr.value) / (rule.multiplier || 1)); return { list_price: x }; }
+  if (pr?.mode === 'fixed' && Number(pr.value) > 0) {
+    // custom price: same MAP rule as Shopify prices (MAP = the price, never above the list price)
+    const x = round(Number(pr.value) / (rule.multiplier || 1));
+    return rule.mapFrom === 'price' ? { list_price: x, map_price: x } : { list_price: x };
+  }
   if (!price || price <= 0) return null;
   const pct = pr?.mode === 'percent' ? 1 + Number(pr.value) / 100 : 1;
   const list = rule.listFrom === 'compare_at_or_price' && compare && compare > price ? compare : price;

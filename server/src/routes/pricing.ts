@@ -2,7 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
-import { applyPriceSheet, exportPriceSheet, pricingOf, readPriceSheet, setPricing } from '../services/pricing.js';
+import { applyPriceSheet, exportPriceSheet, pricingOf, readPriceSheet, readTargetPrices, setPricing } from '../services/pricing.js';
 
 const bad = (m: string) => Object.assign(new Error(m), { statusCode: 400 });
 
@@ -19,7 +19,7 @@ export default async function (app: FastifyInstance) {
   /** Body: { variantIds, from?: shopify|custom|down|up, value?, discount?: {type:'percent'|'fixed', value} | 'none' } */
   app.post('/api/pricing/set', async (req) => {
     const b = (req.body ?? {}) as any;
-    return setPricing((b.variantIds ?? []).map(String), { from: b.from, value: b.value, discount: b.discount });
+    return setPricing((b.variantIds ?? []).map(String), { from: b.from, value: b.value, discount: b.discount, includeUnlisted: b.includeUnlisted !== false });
   });
   /** Excel with every SKU on Target (or the given variantIds) and their prices. */
   app.post('/api/pricing/sheet/download', async (req, reply) => {
@@ -37,5 +37,7 @@ export default async function (app: FastifyInstance) {
     return readPriceSheet(await file.toBuffer());
   });
   /** Save the previewed changes. Body: { changes } from the preview. */
-  app.post('/api/pricing/sheet/apply', async (req) => applyPriceSheet(((req.body as any)?.changes ?? []) as any[]));
+  app.post('/api/pricing/sheet/apply', async (req) => applyPriceSheet(((req.body as any)?.changes ?? []) as any[], { includeUnlisted: (req.body as any)?.includeUnlisted !== false }));
+  /** Read the prices Target has now (Bulk mapping › Read Target prices). Body: { variantIds } (up to 500). */
+  app.post('/api/pricing/read-target', async (req) => readTargetPrices(((req.body as any)?.variantIds ?? []).map(String)));
 }

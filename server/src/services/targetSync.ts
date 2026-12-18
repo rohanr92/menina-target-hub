@@ -56,6 +56,13 @@ export async function syncFromTarget(opts: { variantIds?: string[]; productIds?:
         const prod = await T.getProduct(v.targetProductId!);
         await storeTargetProduct({ ...prod, id: v.targetProductId });
         await saveVariantFromTarget(v.id, { ...prod, id: v.targetProductId }); // TCIN + status (only when Target gives them)
+        // the price Target has now (shown in Bulk mapping › Target price)
+        try {
+          const { priceFromTarget } = await import('./pricing.js');
+          const tp = priceFromTarget(await T.getPrice(v.targetProductId!));
+          const f0 = await db.query.variants.findFirst({ where: eq(schema.variants.id, v.id) });
+          await db.update(schema.variants).set({ overrides: { ...((f0?.overrides as Ov) ?? {}), _target_price: tp } }).where(eq(schema.variants.id, v.id));
+        } catch { /* price read is a bonus; keep syncing */ }
         const fresh = await db.query.variants.findFirst({ where: eq(schema.variants.id, v.id) });
         const ov = ((fresh?.overrides as Ov) ?? {});
         if (ov._from_target && !ov._reunlist && !ov._relisting) {
