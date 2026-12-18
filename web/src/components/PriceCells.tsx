@@ -73,7 +73,6 @@ export function PriceCells({ p, bulk, onSet }: { p?: Pricing; bulk?: boolean; on
         {bulk ? <span className="small muted">—</span> : <>
           <b>{usd(t?.list_price)}</b>
           {t?.offer_price != null && <div className="small" style={{ color: '#b91c1c' }}>sale {usd(t.offer_price)} <b>−{off(t.list_price, t.offer_price)}%</b></div>}
-          {t?.map_price != null && <div className="small muted">MAP {usd(t.map_price)}</div>}
           {p?.promo && <div className="small" style={{ color: '#7c3aed' }}>promotion running</div>}
           {p?.unlisted && <div className="small muted" title="Unlisted on Target: the price is still updated when you change it here, the size stays unlisted">unlisted</div>}
           {now && <div className={`small ${differs ? 'warn' : 'muted'}`} title={p?.onTarget ? `Read from Target ${new Date(p.onTarget.at).toLocaleString()}` : 'Last price the hub sent to Target'}>
