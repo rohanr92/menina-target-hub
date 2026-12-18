@@ -2,7 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
-import { applyPriceSheet, exportPriceSheet, pricingOf, readPriceSheet, readTargetPrices, setPricing } from '../services/pricing.js';
+import { applyPriceSheet, exportPriceSheet, pricingOf, readPriceSheet, readTargetPrices, samplePriceSheet, setPricing } from '../services/pricing.js';
 
 const bad = (m: string) => Object.assign(new Error(m), { statusCode: 400 });
 
@@ -30,6 +30,10 @@ export default async function (app: FastifyInstance) {
       .header('content-disposition', `attachment; filename="target-prices-${new Date().toISOString().slice(0, 10)}.xlsx"`)
       .send(buf);
   });
+  app.get('/api/pricing/sheet/sample', async (_req, reply) => reply
+    .header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .header('content-disposition', 'attachment; filename="target-price-sheet-sample.xlsx"')
+    .send(await samplePriceSheet()));
   /** Upload → preview only (nothing is saved). */
   app.post('/api/pricing/sheet/preview', async (req) => {
     const file = await req.file();

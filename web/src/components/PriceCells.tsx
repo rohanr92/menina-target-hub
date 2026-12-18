@@ -119,7 +119,7 @@ export function PriceSheetUpload({ onClose, onDone }: { onClose: () => void; onD
       <div className="stack">
         {!prev && (
           <>
-            <div className="small muted">Excel (.xlsx) with a <b>SKU</b>, <b>TCIN</b> or <b>UPC</b> column, plus any of: <b>Price from</b> + <b>Value</b>, <b>Percent off</b>, <b>Discount price</b>. A row with <b>no</b> Percent off / Discount price means <b>no discount</b> (a discount set in the hub is removed). Tip: download the price sheet first, change the yellow columns, upload it here. You'll see every change before anything is saved.</div>
+            <div className="small muted">Excel (.xlsx) with a <b>SKU</b>, <b>TCIN</b> or <b>UPC</b> column, plus any of: <b>Price from</b> + <b>Value</b>, <b>Percent off</b>, <b>Discount price</b>. A row with <b>no</b> Percent off / Discount price means <b>no discount</b> (a discount set in the hub is removed). Not sure how to fill it? <a href="/api/pricing/sheet/sample">Download the sample sheet</a> (examples + which columns are required). Or download the price sheet, change the yellow columns, upload it here. You'll see every change before anything is saved.</div>
             <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
               onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) read(f); }}
               onClick={() => fileRef.current?.click()}

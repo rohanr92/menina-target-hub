@@ -564,6 +564,7 @@ export default function BulkEdit() {
             <div className="menu" onMouseLeave={() => setPriceMenu(false)}>
               <button onClick={() => priceSheet(false)}>Download all SKUs on Target</button>
               <button disabled={!sel.size} onClick={() => priceSheet(true)}>Download selected SKUs ({sel.size})</button>
+              <button onClick={() => { setPriceMenu(false); window.location.href = '/api/pricing/sheet/sample'; }}>Download sample sheet (how to fill it)</button>
               <button onClick={() => { setPriceMenu(false); setPriceUpload(true); }}>Upload price sheet…</button>
               <button onClick={() => { setPriceMenu(false); run('rprice', () => post('/api/pricing/read-target', { variantIds: (sel.size ? [...sel] : rows.map((r) => r.variantId)) }), (r: any) => `Read ${r.read} price(s) from Target${r.failed ? ` · ${r.failed} failed` : ''}`).then(reloadPricing); }}>↻ Read prices from Target ({sel.size || rows.length} SKUs)</button>
             </div>

@@ -250,3 +250,46 @@ export async function readTargetPrices(ids: string[]) {
   }));
   return { read, failed };
 }
+
+/** A small example sheet that shows which columns to use (required vs optional). */
+export async function samplePriceSheet() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Prices');
+  const head = ['SKU', 'TCIN', 'UPC', 'Price from', 'Value', 'Percent off', 'Discount price'];
+  ws.columns = head.map((h) => ({ header: h, width: h.length < 8 ? 16 : 18 }));
+  ws.getRow(1).font = { bold: true };
+  head.forEach((h, i) => { ws.getRow(1).getCell(i + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: i < 3 ? 'FFDBEAFE' : 'FFFFF3C4' } }; });
+  // made-up codes on purpose: uploading the sample as it is changes nothing
+  const rows: any[][] = [
+    ['EXAMPLE-SKU-1', '', '', 'Custom price', 129, '', ''],          // own price, no discount
+    ['', '1234567890', '', 'Custom price', 139, 20, ''],             // found by TCIN: own price + 20% off
+    ['', '', '000000000001', '% lower', 10, '', ''],                 // found by UPC: 10% below the Shopify price
+    ['EXAMPLE-SKU-4', '', '', '% higher', 15, '', ''],               // 15% above the Shopify price
+    ['EXAMPLE-SKU-5', '', '', 'Shopify price', '', '', 99],          // follow Shopify, sale price $99
+    ['EXAMPLE-SKU-6', '', '', 'Shopify price', '', '', ''],          // back to Shopify, no discount
+    ['EXAMPLE-SKU-7', '', '', '', '', 'no sale', ''],                // keep the price, stop every sale
+  ];
+  const notes = ['Own price $129, no discount', 'Own price $139 with 20% off (found by TCIN)', '10% below the Shopify price (found by UPC)', '15% above the Shopify price', 'Follows Shopify, sale price $99', 'Back to Shopify price, no discount', 'Keeps the price, stops every sale'];
+  ws.getColumn(8).width = 44; ws.getRow(1).getCell(8).value = 'What this example row does (ignored on upload)'; ws.getRow(1).getCell(8).font = { italic: true };
+  rows.forEach((r, i) => ws.addRow([...r, notes[i]]));
+  for (let r = 2; r <= 50; r++) ws.getCell(r, 4).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Shopify price,Custom price,% lower,% higher"'] };
+  ws.getColumn(5).numFmt = '0.00'; ws.getColumn(7).numFmt = '$#,##0.00';
+  const help = wb.addWorksheet('How to use');
+  help.columns = [{ width: 18 }, { width: 14 }, { width: 90 }];
+  help.addRow(['Column', 'Needed?', 'What to put']).font = { bold: true };
+  [
+    ['SKU / TCIN / UPC', 'REQUIRED', 'Fill ONE of the three on every row (the hub finds the size by it). The other two can stay empty.'],
+    ['Price from', 'optional', 'Shopify price = Target follows Shopify · Custom price = your own price · % lower / % higher = Shopify price minus / plus a %. Empty = keep how the price is set now.'],
+    ['Value', 'with Price from', 'Custom price: the $ price (e.g. 129). % lower / % higher: the % (e.g. 10). Leave empty for Shopify price.'],
+    ['Percent off', 'optional', 'Discount in % off the Target price (e.g. 20). Write "no sale" to stop every sale price, also a Shopify sale.'],
+    ['Discount price', 'optional', 'Discount as a sale price in $ (e.g. 99). If both discount columns are filled, this one is used.'],
+    ['', '', ''],
+    ['No discount on a row', '', '= no discount: a discount set in the hub is removed for that size.'],
+    ['Only a Price column', '', 'A sheet with just SKU + Price also works: that sets a custom price.'],
+    ['Unlisted sizes', '', 'Tick "Also update unlisted sizes" when you upload: they get the new price on Target and stay unlisted.'],
+    ['Safe', '', 'Nothing changes until you check the preview and click Apply. Shopify prices are never changed.'],
+    ['Example rows', '', 'The codes in this sample are made up: replace them with your SKUs / TCINs / UPCs.'],
+  ].forEach((r) => help.addRow(r));
+  help.getColumn(3).alignment = { wrapText: true };
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
