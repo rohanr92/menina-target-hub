@@ -10,6 +10,7 @@ import bulk from './bulk.js';
 import admin from './admin.js';
 import promotions from './promotions.js';
 import styleGroups from './styleGroups.js';
+import pricing from './pricing.js';
 
 export async function registerRoutes(app: FastifyInstance) {
   await app.register(settings);
@@ -23,4 +24,5 @@ export async function registerRoutes(app: FastifyInstance) {
   await app.register(admin);
   await app.register(promotions);
   await app.register(styleGroups);
+  await app.register(pricing);
 }

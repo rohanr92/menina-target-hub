@@ -4,6 +4,7 @@ import { api, get, post } from '../lib/api';
 import { money } from '../lib/format';
 import { Btn, Card, Loading, Modal, PageHead, Status, useAction, useLoad, useToast } from '../components/ui';
 import { JobProgress, useJob } from '../components/JobProgress';
+import { PriceCells, PriceSheetUpload, usePricing } from '../components/PriceCells';
 
 type Col = { key: string; name: string; type: string; section: string; required: boolean; maxSelections: number; attrId: string | null; values: string[] | null; valueCount: number; description: string | null };
 type Row = {
@@ -481,6 +482,8 @@ export default function BulkEdit() {
   const [autoOpen, setAutoOpen] = useState(false);
   const [unlistOpen, setUnlistOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [priceMenu, setPriceMenu] = useState(false);
+  const [priceUpload, setPriceUpload] = useState(false);
   const [upload, setUpload] = useState<any>(null);
   const [bulkNonce, setBulkNonce] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -512,6 +515,10 @@ export default function BulkEdit() {
   const imageCols = allCols.filter(isImg);
   const sections = cols.reduce((acc: { s: string; n: number }[], c) => { const last = acc[acc.length - 1]; if (last?.s === c.section) last.n++; else acc.push({ s: c.section, n: 1 }); return acc; }, []);
   const selRows = rows.filter((r) => sel.has(r.variantId));
+  const { pricing, reloadPricing } = usePricing(rows.map((r) => r.variantId));
+  const setPrice = (ids: string[], body: any) => run('price', () => post('/api/pricing/set', { variantIds: ids, ...body }),
+    (r: any) => `Target price saved for ${r.updated} SKU(s)${r.priceSyncOn ? (r.queued ? ` · ${r.queued} going to Target now` : '') : ' · price sync is OFF, nothing sent yet'}`).then(reloadPricing);
+  const priceSheet = (only: boolean) => run('psheet', () => download('/api/pricing/sheet/download', only ? { variantIds: [...sel] } : {}), (n: string) => `Downloaded ${n}`).then(() => setPriceMenu(false));
 
   const reload = () => { grid.reload(); tabs.reload(); types.reload(); };
   const saveCell = (r: Row, key: string, value: string) => run('cell', async () => { await post('/api/grid/cells', { cells: [{ variantId: r.variantId, key, value }] }); reload(); });
@@ -551,6 +558,16 @@ export default function BulkEdit() {
             return j?.result ?? j?.progress;
           }, (r: any) => `From Target: ${r?.done ?? 0} read · ${r?.updated ?? 0} updated${r?.kept ? ` · ${r.kept} of your unsent edits kept` : ''}${r?.failed ? ` · ${r.failed} failed` : ''}`)}>⇣ Get from Target{sel.size ? ` (${sel.size})` : ''}</Btn>
         <Btn busy={busy === 'stat'} title="Reads every item's listing status from Target (also runs by itself every 3 hours)" onClick={() => run('stat', () => post('/api/products/refresh-all'), (r: any) => `Target status updated for ${r.updated} items`).then(reload)}>↻ Target status</Btn>
+        <div className="menu-wrap">
+          <Btn busy={busy === 'psheet'} title="Download every SKU's Target price to Excel, or upload changed prices (by SKU, TCIN or UPC)" onClick={() => setPriceMenu(!priceMenu)}>$ Price sheet ▾</Btn>
+          {priceMenu && (
+            <div className="menu" onMouseLeave={() => setPriceMenu(false)}>
+              <button onClick={() => priceSheet(false)}>Download all SKUs on Target</button>
+              <button disabled={!sel.size} onClick={() => priceSheet(true)}>Download selected SKUs ({sel.size})</button>
+              <button onClick={() => { setPriceMenu(false); setPriceUpload(true); }}>Upload price sheet…</button>
+            </div>
+          )}
+        </div>
         <div className="menu-wrap">
           <Btn disabled={!typed} title={typed ? '' : 'Pick an item type tab first'} onClick={() => setSheetOpen(!sheetOpen)}>Download sheet ▾</Btn>
           {sheetOpen && typed && (
@@ -649,6 +666,7 @@ export default function BulkEdit() {
               <tr className="grp">
                 <th className="stick s0" colSpan={3}>Shopify</th>
                 <th colSpan={3}>Target+ status</th>
+                <th colSpan={4} title="Set in the hub only, Shopify prices are not changed">Target price</th>
                 <th colSpan={2}>Setup</th>
                 {sections.map((s) => <th key={s.s} colSpan={s.n} className={`sec-${s.s}`}>{SECTION_LABEL[s.s] ?? s.s}</th>)}
               </tr>
@@ -657,6 +675,10 @@ export default function BulkEdit() {
                 <th className="stick s1">SKU</th>
                 <th className="stick s2">Product</th>
                 <th>Price</th><th>Listing</th><th>TCIN</th>
+                <th title="Shopify price = Target follows Shopify · Custom price = your own $ price · % lower / % higher = Shopify price minus / plus a %">Price from</th>
+                <th>Value</th>
+                <th title="The price the hub sends to Target (list price, and the sale price when there is a discount)">Target price</th>
+                <th title="Sale price on Target: % off the Target price, or a sale price in $. The list price stays.">Discount</th>
                 <th>Item type</th><th>Images</th>
                 {cols.map((c) => <th key={c.key} title={`${c.key}${c.description ? `\n${c.description}` : ''}`} className={c.required ? 'req-h' : ''}>{c.name}{c.required && <span className="req-dot">*</span>}</th>)}
               </tr>
@@ -667,6 +689,7 @@ export default function BulkEdit() {
                   <td className="stick s0" />
                   <td className="stick s1" colSpan={2}><strong>{sel.size} selected</strong><div className="small">edit this row to update them all</div></td>
                   <td colSpan={3} />
+                  <PriceCells key={`p-${bulkNonce}`} bulk onSet={(b) => setPrice([...sel], b).then(() => setBulkNonce((n) => n + 1))} />
                   <td>
                     <select value="" onChange={(e) => e.target.value && saveBulk('__itemType', e.target.value)}>
                       <option value="">{(types.data ?? []).length ? 'Set item type…' : 'Load categories first ↑'}</option>
@@ -709,6 +732,7 @@ export default function BulkEdit() {
                       })()}
                     </td>
                     <td className="small mono">{r.tcin ?? '—'}</td>
+                    <PriceCells p={pricing[r.variantId]} onSet={(b) => setPrice([r.variantId], b)} />
                     <td>
                       <select className={!r.itemTypeId ? 'cell missing' : 'cell'} value={r.itemTypeId ?? ''} onChange={(e) => saveCell(r, '__itemType', e.target.value)}>
                         <option value="">{(types.data ?? []).length ? '— choose —' : 'Load categories first ↑'}</option>
@@ -741,6 +765,7 @@ export default function BulkEdit() {
 
       {skuOpen && <SkuModal variantId={skuOpen} onClose={() => setSkuOpen(null)} onImages={(r, c) => setImages({ rows: [r], cols: c.filter(isImg), bulk: false })} />}
       {images && <ImagesModal rows={images.rows} imageCols={images.cols.length ? images.cols : [{ key: PRIMARY } as Col]} bulk={images.bulk} onClose={() => setImages(null)} onSaved={() => { reload(); if (skuOpen) { const id = skuOpen; setSkuOpen(null); setTimeout(() => setSkuOpen(id), 0); } }} />}
+      {priceUpload && <PriceSheetUpload onClose={() => setPriceUpload(false)} onDone={reloadPricing} />}
       {unlistOpen && <UnlistCodesModal onClose={() => setUnlistOpen(false)} onDone={reload} />}
       {autoOpen && <AutoMapModal selected={[...sel]} filter={filter} viewCount={grid.data?.total ?? 0} onClose={() => setAutoOpen(false)} onDone={reload} />}
       {upload && (

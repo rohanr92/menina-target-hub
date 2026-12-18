@@ -668,7 +668,14 @@ function validateContent(r: BuildResult, contentAttrs: Attribute[], kept: Set<st
 
 /** Target prices from Shopify price fields according to the price rules. */
 export async function computePrice(v: Variant) {
-  const base = await basePrice(v);
+  const base0 = await basePrice(v);
+  // discount you set in the hub (Bulk mapping › Discount, or the price sheet): sale price on Target, list price unchanged
+  const dc = (v.overrides as any)?._discount as { type: 'percent' | 'fixed'; value: number } | undefined;
+  let base = base0;
+  if (base0 && dc && Number(dc.value) > 0) {
+    const sale = dc.type === 'percent' ? Math.round(base0.list_price * (1 - Number(dc.value) / 100) * 100) / 100 : Math.round(Number(dc.value) * 100) / 100;
+    if (sale > 0 && sale < base0.list_price) base = { list_price: base0.list_price, offer_price: sale, ...(base0.map_price != null ? { map_price: Math.min(base0.map_price, sale) } : {}) };
+  }
   // a promotion you joined (Marketplace portal): sale price while it runs, list price unchanged
   const pr = (v.overrides as any)?._promo as { type: 'percent' | 'fixed'; value: number; end: string } | undefined;
   if (!base || !pr || !(new Date(pr.end) > new Date())) return base;
