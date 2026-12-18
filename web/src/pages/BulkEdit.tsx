@@ -586,7 +586,11 @@ export default function BulkEdit() {
 
       <CategorySetup types={types.data ?? []} onDone={() => { types.reload(); reload(); }} />
       <div className="tabs">
-        {productFilter && <button className={itemTypeId === 'all' ? 'on' : ''} onClick={() => { setItemTypeId('all'); setPage(1); }}>Chosen products</button>}
+        {productFilter
+          ? <button className={itemTypeId === 'all' ? 'on' : ''} onClick={() => { setItemTypeId('all'); setPage(1); }}>Chosen products</button>
+          : <button className={itemTypeId === 'all' ? 'on' : ''} title="Every product of every category in one grid (fields of all their item types)" onClick={() => { setItemTypeId('all'); setPage(1); setSel(new Set()); }}>
+              All <span className="tab-n">{tabList.reduce((a, t) => a + (Number(t.skus) || 0), 0)}</span>
+            </button>}
         {tabList.map((t) => (
           <button key={t.id} className={itemTypeId === t.id ? 'on' : ''} onClick={() => { setItemTypeId(t.id); setPage(1); setSel(new Set()); }}>
             {t.name} <span className="tab-n">{t.skus}</span>
