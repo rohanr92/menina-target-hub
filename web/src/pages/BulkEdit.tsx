@@ -656,6 +656,8 @@ export default function BulkEdit() {
             if (!confirm(`Send ${on.length} SKU(s) of ${ids.length} product(s) to Target now?${off ? `\n\n${off} selected SKU(s) have Send off (unlisted or switched off) and will NOT be sent.` : ''}`)) return null;
             return runJob(() => post('/api/products/push-many', { ids, variantIds: on.map((r) => r.variantId), async: true }), `Sending ${on.length} SKU(s) to Target`);
           }, (r: any) => (r ? `${r.reduce((a: number, x: any) => a + (x.sent ?? 0), 0)} SKU(s) sent · ${r.reduce((a: number, x: any) => a + (x.skipped?.length ?? 0), 0)} skipped · ${r.filter((x: any) => x.blocked).length} blocked by errors · ${r.filter((x: any) => x.error).length} failed${r.find((x: any) => x.error) ? `: ${r.find((x: any) => x.error).error}` : ''}` : 'Cancelled')).then(reload)}>{busy === 'push' ? 'Sending…' : 'Send to Target'}</button>
+          <button className="btn sm" title="Target price follows Shopify again (price and Shopify sales) and any discount set in the hub is removed"
+            onClick={() => confirm(`Put ${sel.size} SKU(s) back on the Shopify price?\n\nTheir custom price / % and any hub discount are removed. Target then follows the Shopify price and Shopify sales.`) && setPrice([...sel], { from: 'shopify', discount: 'none' }).then(() => setBulkNonce((n) => n + 1))}>Back to Shopify price</button>
           <button className="btn sm" onClick={() => setSel(new Set())}>Clear</button>
         </div>
       )}

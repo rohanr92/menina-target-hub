@@ -114,7 +114,7 @@ export async function exportPriceSheet(variantIds?: string[]) {
       v.sku ?? '', v.tcin ?? '', v.barcode ?? '', title.get(v.productId) ?? '', Object.values((v.options as any) ?? {}).join(' / '), v.listingStatus ?? '',
       num(v.price), num(v.compareAtPrice),
       FROM_LABEL[p.from], p.value,
-      p.target?.list_price ?? null, d?.type === 'percent' ? d.value : null, d ? (p.target?.offer_price ?? null) : null,
+      p.target?.list_price ?? null, d?.type === 'percent' ? d.value : d?.type === 'nosale' ? 'no sale' : null, d?.type === 'fixed' ? d.value : null,
       (p.onTarget ?? last)?.list_price ?? null, (p.onTarget ?? last)?.offer_price ?? null,
     ]);
   }
@@ -128,7 +128,8 @@ export async function exportPriceSheet(variantIds?: string[]) {
     'Each row needs one of: SKU, TCIN or UPC. You can also upload your own sheet with just those columns plus the ones you want to change.',
     'Price from: Shopify price (Target follows Shopify) · Custom price (Value = the $ price on Target) · % lower / % higher (Value = % below / above the Shopify price).',
     'Discount: Percent off (e.g. 20 = 20% off the Target price) OR Discount price (the sale price in $). If both are filled, Discount price is used.',
-    'Leave the discount columns empty to keep the current discount. Put 0 in Percent off to remove your discount. Write "no sale" to stop every sale price on Target (also a Shopify sale).',
+    'Discount: leave Percent off and Discount price empty = NO discount (a discount set in the hub is removed). Write "no sale" to stop every sale price on Target, also a Shopify sale.',
+    'Price from = Shopify price and no discount = the SKU goes back to following Shopify (price and Shopify sales).',
     'Unlisted sizes: when you tick "also update unlisted sizes" on upload, their price is updated on Target too and they stay unlisted.',
     'Nothing is changed until you check the preview and click Apply in the hub. Shopify prices are never changed.',
   ].forEach((t) => help.addRow([t]));
@@ -198,6 +199,8 @@ export async function readPriceSheet(buf: Buffer) {
     else if (dp != null && dp > 0) plan.discount = { type: 'fixed', value: dp };
     else if (pct != null && pct > 0) plan.discount = { type: 'percent', value: pct };
     else if (pct === 0 || dp === 0) plan.discount = 'none';
+    // the sheet is the truth: no discount on this row = no discount (your hub discount is removed)
+    else if (!rawPct && !rawDp && cur.discount) plan.discount = 'none';
     if (plan.discount && plan.discount !== 'none' && plan.discount.type === 'percent' && !(plan.discount.value < 90)) { problems.push(`Row ${i} (${code}): Percent off must be below 90`); continue; }
     const same = (a: any, b: any) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     if (plan.discount !== undefined && same(plan.discount === 'none' ? null : plan.discount, cur.discount)) delete plan.discount;
