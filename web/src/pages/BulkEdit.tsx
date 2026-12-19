@@ -5,6 +5,7 @@ import { money } from '../lib/format';
 import { Btn, Card, Loading, Modal, PageHead, Status, useAction, useLoad, useToast } from '../components/ui';
 import { JobProgress, useJob } from '../components/JobProgress';
 import { PriceCells, PriceSheetUpload, usePricing } from '../components/PriceCells';
+import { PhotoColors } from '../components/PhotoColors';
 
 type Col = { key: string; name: string; type: string; section: string; required: boolean; maxSelections: number; attrId: string | null; values: string[] | null; valueCount: number; description: string | null };
 type Row = {
@@ -484,6 +485,7 @@ export default function BulkEdit() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [priceMenu, setPriceMenu] = useState(false);
   const [priceUpload, setPriceUpload] = useState(false);
+  const [photoColors, setPhotoColors] = useState(false);
   const [upload, setUpload] = useState<any>(null);
   const [bulkNonce, setBulkNonce] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -558,6 +560,7 @@ export default function BulkEdit() {
             return j?.result ?? j?.progress;
           }, (r: any) => `From Target: ${r?.done ?? 0} read · ${r?.updated ?? 0} updated${r?.kept ? ` · ${r.kept} of your unsent edits kept` : ''}${r?.failed ? ` · ${r.failed} failed` : ''}`)}>⇣ Get from Target{sel.size ? ` (${sel.size})` : ''}</Btn>
         <Btn busy={busy === 'stat'} title="Reads every item's listing status from Target (also runs by itself every 3 hours)" onClick={() => run('stat', () => post('/api/products/refresh-all'), (r: any) => `Target status updated for ${r.updated} items`).then(reload)}>↻ Target status</Btn>
+        <Btn title="Find products where a color shows another color's photos on Target, and fix them" onClick={() => setPhotoColors(true)}>🖼 Photo colors</Btn>
         <div className="menu-wrap">
           <Btn busy={busy === 'psheet'} title="Download every SKU's Target price to Excel, or upload changed prices (by SKU, TCIN or UPC)" onClick={() => setPriceMenu(!priceMenu)}>$ Price sheet ▾</Btn>
           {priceMenu && (
@@ -773,6 +776,7 @@ export default function BulkEdit() {
 
       {skuOpen && <SkuModal variantId={skuOpen} onClose={() => setSkuOpen(null)} onImages={(r, c) => setImages({ rows: [r], cols: c.filter(isImg), bulk: false })} />}
       {images && <ImagesModal rows={images.rows} imageCols={images.cols.length ? images.cols : [{ key: PRIMARY } as Col]} bulk={images.bulk} onClose={() => setImages(null)} onSaved={() => { reload(); if (skuOpen) { const id = skuOpen; setSkuOpen(null); setTimeout(() => setSkuOpen(id), 0); } }} />}
+      {photoColors && <PhotoColors runJob={runJob} onClose={() => setPhotoColors(false)} />}
       {priceUpload && <PriceSheetUpload onClose={() => setPriceUpload(false)} onDone={reloadPricing} />}
       {unlistOpen && <UnlistCodesModal onClose={() => setUnlistOpen(false)} onDone={reload} />}
       {autoOpen && <AutoMapModal selected={[...sel]} filter={filter} viewCount={grid.data?.total ?? 0} onClose={() => setAutoOpen(false)} onDone={reload} />}

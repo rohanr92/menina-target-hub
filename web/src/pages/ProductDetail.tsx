@@ -52,7 +52,7 @@ export default function ProductDetail() {
   const types = useLoad(() => get('/api/taxonomy/item-types'));
   const { busy, run } = useAction();
   const { job, runJob } = useJob();
-  const [tab, setTab] = useState<'mapping' | 'items' | 'content' | 'images' | 'json' | 'logistics'>('mapping');
+  const [tab, setTab] = useState<'mapping' | 'items' | 'content' | 'images' | 'json' | 'logistics'>(() => (new URLSearchParams(window.location.search).get('tab') as any) || 'mapping');
   const [bullets, setBullets] = useState<string>('');
   const [live, setLive] = useState<any>(null);
   const [lastResult, setLastResult] = useState<any>(null);

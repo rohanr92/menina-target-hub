@@ -1,5 +1,6 @@
 // Builds Target Plus item JSON (SA / VAP + VC) from a hub product, and validates it
 // against the item type's taxonomy and Target's content + barcode rules.
+import { splitImagesByColor } from './imageSplit.js';
 import { eq, inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import type { Attribute, Product, Variant } from '../db/schema.js';
@@ -265,7 +266,8 @@ function autoValue(key: string, c: Ctx): string | undefined {
   const alt = key.match(/^digital_assets\.images\.alternate_image_urls\[(\d+)\]$/);
   if (alt) {
     const primary = autoValue('digital_assets.images.primary_image_url', c);
-    return c.images.filter((u) => u !== primary)[Number(alt[1]) - 1];
+    const k = (u?: string) => String(u ?? '').split('?')[0];
+    return c.images.filter((u) => k(u) !== k(primary))[Number(alt[1]) - 1];
   }
   switch (key) {
     case 'brands.name': return c.stage && c.forceBrand ? c.forceBrand : p.vendor ?? undefined;
@@ -489,6 +491,10 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
     return Array.isArray(l) && l.length ? l : null;
   };
   const firstPlan = Object.values(imagePlan).find((l) => Array.isArray(l) && l.length) ?? null;
+  // No order saved in the Images tab: split the Shopify photos by color (each color only gets its own photos + size chart)
+  const autoSplit = !grp && colorOption
+    ? splitImagesByColor(images, vs.map((x) => ({ color: String((x.options as any)?.[colorOption] ?? ''), imageUrl: x.imageUrl })))
+    : { byColor: {} as Record<string, string[]>, ok: false };
   const ctxFor = (v: Variant | null, level: Ctx['level']): Ctx => {
     const pp = groupProductFor(v);
     const member = v ? memberById.get(v.productId) ?? p : p;
@@ -498,7 +504,7 @@ export async function buildProduct(productId: string, opts: { checkOff?: boolean
       fromPlan: !!planned,
       strict: strictFor(v, level), parentOnTarget, fresh: !!opts.fresh, groupName: grp?.group.name,
       p: pp, v, vs, level, theme, itemTypeName: itemType.name, stage, forceBrand: sync.stage.forceBrand,
-      images: planned ? [...new Set(planned)] : grp ? [...new Set((member.images as string[]) ?? [])] : images,
+      images: planned ? [...new Set(planned)] : grp ? [...new Set((member.images as string[]) ?? [])] : (v && autoSplit.ok && autoSplit.byColor[color]?.length ? autoSplit.byColor[color] : images),
       useMock: sync.stage.useMockBarcodes, titles: sync.titles, sizeValues: sync.sizeValues ?? {}, sizeKeys,
       size: v ? (grp ? memberSize(member, v) : sizeOption ? String((v.options as any)[sizeOption] ?? '') : '') : '',
       color,

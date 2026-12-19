@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { imageEditor, pushImages, refreshFromTarget, saveImagePlan, type PushProgress } from '../services/images.js';
+import { auditImageColors, fixImageColors, imageEditor, pushImages, refreshFromTarget, saveImagePlan, type PushProgress } from '../services/images.js';
 import { addProductImageFromUrl, proxyImage, uploadProductImages, type UploadFile } from '../services/shopifyMedia.js';
 
 type PushJob = { startedAt: number; finishedAt?: number; progress: PushProgress; finished: boolean; result?: any; error?: string };
@@ -7,6 +7,15 @@ const pushJobs = new Map<string, PushJob>();
 
 export default async function (app: FastifyInstance) {
   app.get('/api/products/:id/images', async (req) => imageEditor((req.params as any).id));
+  /** Products whose Target photos are mixed between colors (read-only). */
+  app.get('/api/images/color-audit', async () => auditImageColors());
+  /** Send each color only its own photos for the chosen products; background job with progress + time left. */
+  app.post('/api/images/color-fix', async (req) => {
+    const ids: string[] = (((req.body ?? {}) as any).productIds ?? []).map(String);
+    if (!ids.length) throw Object.assign(new Error('Choose at least one product'), { statusCode: 400 });
+    const { startJob } = await import('../services/jobs.js');
+    return { job: startJob('image-colors', 'Fixing photo colors on Target', (progress) => fixImageColors(ids, progress)) };
+  });
   app.put('/api/products/:id/images', async (req) => saveImagePlan((req.params as any).id, ((req.body ?? {}) as any).plan));
   /** Read the images Target has now (all colors, or ?colors), so "Now on Target" is up to date. Sends nothing. */
   app.post('/api/products/:id/images/refresh-target', async (req) => refreshFromTarget((req.params as any).id, ((req.body ?? {}) as any)));

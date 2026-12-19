@@ -6,6 +6,7 @@ import { reloadProductFromShopify } from './catalog.js';
 import { familyProductIds, groupOf, memberColor } from './styleGroups.js';
 import { storeTargetProduct } from './targetCatalog.js';
 import { getActiveEnv } from '../lib/settings.js';
+import { splitImagesByColor } from './imageSplit.js';
 import { effectiveListing, sendEnabled, isUnlisted } from './listing.js';
 
 /**
@@ -43,7 +44,9 @@ async function load(productId: string) {
   // Shopify product images + images edited/added in the hub (kept in Shopify Files, not on the product)
   const hubImages = members.flatMap((m) => ((m.overrides as any)?._hub_images as string[]) ?? []);
   const memberImages = [...members.flatMap((m) => (m.images as string[]) ?? []), ...hubImages];
-  return { p, vs, colorOption: g ? 'Color' : colorOption, colorOf, members, memberImages, hubImages, plan: ((p.overrides as any)?._image_plan ?? {}) as ImagePlan };
+  // no saved order: Shopify photos split by color (each color's variant photo starts its block); style groups keep one product per color
+  const auto = !g && colorOption ? splitImagesByColor((p.images as string[]) ?? [], vs.map((v) => ({ color: colorOf(v), imageUrl: v.imageUrl }))) : { byColor: {} as ImagePlan, ok: false };
+  return { p, vs, colorOption: g ? 'Color' : colorOption, colorOf, members, memberImages, hubImages, auto, plan: ((p.overrides as any)?._image_plan ?? {}) as ImagePlan };
 }
 
 /** Everything the image editor needs: Shopify image pool, colors, what Target shows now, saved plan. */
@@ -53,7 +56,7 @@ export async function imageEditor(productId: string) {
   for (const id of await familyProductIds(productId)) {
     try { await reloadProductFromShopify(id); } catch (e: any) { reloadError = e?.message ?? String(e); }
   }
-  const { p, vs, colorOption, colorOf, plan, memberImages, hubImages } = await load(productId);
+  const { p, vs, colorOption, colorOf, plan, memberImages, hubImages, auto } = await load(productId);
   const pool = [...new Set([...memberImages, ...vs.map((v) => v.imageUrl).filter(Boolean) as string[]])];
   const groups = new Map<string, typeof vs>();
   for (const v of vs) { const c = colorOf(v); groups.set(c, [...(groups.get(c) ?? []), v]); }
@@ -68,7 +71,8 @@ export async function imageEditor(productId: string) {
     // suggestion: the variant image first, then pool images whose file name mentions the color
     const word = color.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const varImg = list.map((v) => v.imageUrl).find(Boolean);
-    const suggested = [...new Set([varImg, ...pool.filter((u) => color !== ALL && word && u.toLowerCase().includes(word))].filter(Boolean) as string[])];
+    const suggested = auto.ok && auto.byColor[color]?.length ? auto.byColor[color]
+      : [...new Set([varImg, ...pool.filter((u) => color !== ALL && word && u.toLowerCase().includes(word))].filter(Boolean) as string[])];
     colors.push({
       color, skus: list.map((v) => v.sku), linkedCount: list.filter((v) => v.targetProductId).length, willGet: list.filter((v) => v.targetProductId && (sendEnabled(v) || isUnlisted(v))).length, skippedSkus: list.filter((v) => v.targetProductId && !sendEnabled(v) && !isUnlisted(v)).map((v) => `${v.sku} (Send OFF)`),
       onTarget: imagesOf(t?.fields as any), onTargetFetchedAt: t?.fetchedAt ?? null, liveCount: liveList.length,
@@ -105,7 +109,9 @@ export type PushProgress = { total: number; done: number; sent: number; failed: 
 /** Send only the images of the saved plan to Target (works on locked "keep Target content" products).
  * Sizes go out 4 at a time (the global Target rate limit still applies); onProgress reports each finished size. */
 export async function pushImages(productId: string, opts: { colors?: string[] } = {}, onProgress?: (p: PushProgress) => void) {
-  const { p, vs, colorOf, plan } = await load(productId);
+  const { p, vs, colorOf, plan: saved, auto } = await load(productId);
+  // nothing saved in the Images tab: send each color only its own Shopify photos (split by color)
+  const plan: ImagePlan = Object.keys(saved).length ? saved : auto.ok ? auto.byColor : {};
   if (!Object.keys(plan).length) throw Object.assign(new Error('No images chosen yet. Arrange the images per color and save first.'), { statusCode: 400 });
   const results: any[] = [];
   const pick = (c: string) => plan[c] ?? plan[ALL];
@@ -181,4 +187,65 @@ export async function refreshFromTarget(productId: string, opts: { colors?: stri
   };
   await Promise.all([work(), work(), work(), work()]);
   return { refreshed, failed };
+}
+
+const urlKey = (u: string) => String(u).split('?')[0];
+
+/**
+ * Find products whose Target photos are mixed between colors (e.g. Isa Black showing the tan photos):
+ * products with 2+ colors and NO order saved in the Images tab, compared against what the hub last read from Target.
+ * Read-only: nothing is sent.
+ */
+export async function auditImageColors() {
+  const products = await db.select().from(schema.products);
+  const out: any[] = [];
+  for (const p0 of products) {
+    if (Object.keys(((p0.overrides as any)?._image_plan ?? {})).length) continue; // you arranged this one by hand
+    if (await groupOf(p0.id)) continue; // style group: one Shopify product per color, photos are already per color
+    const { colorOption } = detectOptions(p0);
+    if (!colorOption) continue;
+    const { p, vs, colorOf, auto } = await load(p0.id);
+    const colors = [...new Set(vs.map(colorOf))];
+    if (colors.length < 2 || !vs.some((v) => v.targetProductId)) continue;
+    if (!auto.ok) { out.push({ productId: p.id, title: p.title, colors, status: 'cannot split', reason: auto.reason }); continue; }
+    const ownOf = new Map(Object.entries(auto.byColor).map(([c, l]) => [c, new Set(l.map(urlKey))]));
+    const wrong: { color: string; sku: string; otherPhotos: number }[] = [];
+    let compared = 0;
+    for (const c of colors) {
+      const v = vs.find((x) => colorOf(x) === c && x.targetProductId);
+      if (!v) continue;
+      const t = await db.query.targetItems.findFirst({ where: eq(schema.targetItems.id, v.targetProductId!) });
+      const onT = imagesOf(t?.fields as any).map(urlKey);
+      if (!onT.length) continue;
+      const known = new Set([...ownOf.values()].flatMap((x) => [...x]));
+      if (!onT.some((u) => known.has(u))) continue; // Target's links can't be matched to the Shopify photos
+      compared++;
+      const own = ownOf.get(c)!;
+      const others = onT.filter((u) => !own.has(u) && [...ownOf.entries()].some(([oc, s]) => oc !== c && s.has(u)));
+      if (others.length) wrong.push({ color: c, sku: v.sku ?? '', otherPhotos: others.length });
+    }
+    if (wrong.length) out.push({ productId: p.id, title: p.title, colors, status: 'mixed', wrong, sizes: vs.filter((v) => v.targetProductId).length });
+    else if (!compared) out.push({ productId: p.id, title: p.title, colors, status: 'unknown', reason: 'could not compare: Target photos not read yet, or their links do not match Shopify (open the product\'s Images tab to look)' });
+  }
+  const order: Record<string, number> = { mixed: 0, unknown: 1, 'cannot split': 2 };
+  return { products: out.sort((a, b) => order[a.status] - order[b.status] || String(a.title).localeCompare(String(b.title))) };
+}
+
+/** Send each color only its own photos for the chosen products (only image fields change; unlisted sizes stay unlisted). */
+export async function fixImageColors(productIds: string[], onProgress?: (p: { done: number; total: number; last?: string }) => void) {
+  const per = await Promise.all(productIds.map(async (id) => (await load(id)).vs.filter((v) => v.targetProductId).length));
+  const total = per.reduce((a, b) => a + b, 0);
+  let base = 0; const results: any[] = [];
+  onProgress?.({ done: 0, total });
+  for (const [i, id] of productIds.entries()) {
+    try {
+      const r = await pushImages(id, {}, (pr) => onProgress?.({ done: Math.min(total, base + pr.done), total, last: pr.current }));
+      results.push({ productId: id, sent: r.sent, failed: r.failed, problems: r.results.filter((x: any) => x.action === 'failed').map((x: any) => `${x.sku}: ${x.reason}`) });
+      const skus = r.results.filter((x: any) => /sent/.test(x.action)).map((x: any) => x.sku).filter(Boolean);
+      if (skus.length) { const ids = (await db.select({ id: schema.variants.id }).from(schema.variants).where(inArray(schema.variants.sku, skus))).map((v) => v.id); (await import('./targetSync.js')).syncAfterSend(ids); }
+    } catch (e: any) { results.push({ productId: id, sent: 0, failed: 1, problems: [e?.message ?? String(e)] }); }
+    base += per[i];
+    onProgress?.({ done: base, total });
+  }
+  return { products: results.length, sent: results.reduce((a, r) => a + r.sent, 0), failed: results.reduce((a, r) => a + r.failed, 0), results };
 }
