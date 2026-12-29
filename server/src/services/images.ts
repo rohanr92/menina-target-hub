@@ -95,12 +95,17 @@ export async function saveImagePlan(productId: string, plan: ImagePlan) {
 }
 
 /** Replace only the image fields, keep every other field exactly as Target has it. */
-function withImages(fields: { name: string; value: any }[], urls: string[], level: string) {
+/** Highest alternate image slot target.com may still show from earlier sends (cleared when clearOld is on). */
+export const CLEAR_ALT_TO = 14;
+export function withImages(fields: { name: string; value: any }[], urls: string[], level: string, clearOld = false) {
   const keep = fields.filter((f) => !IMG_RE.test(f.name));
+  const alts = urls.slice(1, MAX_ALT + 1);
   const img = level === 'VAP'
     ? [{ name: 'digital_assets.images.parent_image_url', value: urls[0] }]
     : [{ name: 'digital_assets.images.primary_image_url', value: urls[0] },
-       ...urls.slice(1, MAX_ALT + 1).map((u, i) => ({ name: `digital_assets.images.alternate_image_urls[${i + 1}]`, value: u }))];
+       ...alts.map((u, i) => ({ name: `digital_assets.images.alternate_image_urls[${i + 1}]`, value: u })),
+       // clear the old slots above the new photos, so target.com stops showing photos from earlier sends
+       ...(clearOld ? Array.from({ length: Math.max(0, CLEAR_ALT_TO - alts.length) }, (_, k) => ({ name: `digital_assets.images.alternate_image_urls[${alts.length + k + 1}]`, value: '' })) : [])];
   return [...keep, ...img];
 }
 
@@ -108,7 +113,7 @@ export type PushProgress = { total: number; done: number; sent: number; failed: 
 
 /** Send only the images of the saved plan to Target (works on locked "keep Target content" products).
  * Sizes go out 4 at a time (the global Target rate limit still applies); onProgress reports each finished size. */
-export async function pushImages(productId: string, opts: { colors?: string[] } = {}, onProgress?: (p: PushProgress) => void) {
+export async function pushImages(productId: string, opts: { colors?: string[]; skus?: string[]; clearOld?: boolean } = {}, onProgress?: (p: PushProgress) => void) {
   const { p, vs, colorOf, plan: saved, auto } = await load(productId);
   // nothing saved in the Images tab: send each color only its own Shopify photos (split by color)
   const plan: ImagePlan = Object.keys(saved).length ? saved : auto.ok ? auto.byColor : {};
@@ -122,10 +127,11 @@ export async function pushImages(productId: string, opts: { colors?: string[] } 
     if (!sendEnabled(v) && !isUnlisted(v)) { results.push({ sku: v.sku, color: colorOf(v), action: 'skipped', reason: 'Send is OFF for this SKU' }); continue; }
     const color = colorOf(v);
     if (opts.colors?.length && !opts.colors.includes(color)) continue;
+    if (opts.skus?.length && !opts.skus.includes(String(v.sku))) continue;
     if (!pick(color)?.length) { results.push({ sku: v.sku, color, action: 'skipped', reason: 'no images chosen for this color' }); continue; }
     todo.push(v);
   }
-  const first = !opts.colors?.length && p.targetParentId ? Object.entries(plan).find(([, l]) => l.length)?.[1] : undefined;
+  const first = !opts.colors?.length && !opts.skus?.length && p.targetParentId ? Object.entries(plan).find(([, l]) => l.length)?.[1] : undefined;
   const prog: PushProgress = { total: todo.length + (first ? 1 : 0), done: 0, sent: 0, failed: 0 };
   const tick = (r: any) => { results.push(r); prog.done++; if (/sent/.test(r.action)) prog.sent++; if (r.action === 'failed') prog.failed++; prog.current = r.sku; onProgress?.({ ...prog }); };
   onProgress?.({ ...prog });
@@ -133,7 +139,7 @@ export async function pushImages(productId: string, opts: { colors?: string[] } 
     const color = colorOf(v); const urls = pick(color)!;
     try {
       const cur = await T.getProduct(v.targetProductId!); // fresh copy: never send stale fields back
-      const fields = withImages(cur.fields ?? [], urls, cur.relationship_type ?? 'VC');
+      const fields = withImages(cur.fields ?? [], urls, cur.relationship_type ?? 'VC', !!opts.clearOld);
       const body = { external_id: cur.external_id, relationship_type: cur.relationship_type, fields };
       if (isUnlisted(v, cur)) {
         const r = await T.updateKeepUnlisted(v.targetProductId!, body);
