@@ -97,7 +97,7 @@ export async function saveImagePlan(productId: string, plan: ImagePlan) {
 /** Replace only the image fields, keep every other field exactly as Target has it. */
 /** Highest alternate image slot target.com may still show from earlier sends (cleared when clearOld is on). */
 export const CLEAR_ALT_TO = 14;
-export function withImages(fields: { name: string; value: any }[], urls: string[], level: string, clearOld = false) {
+export function withImages(fields: { name: string; value: any }[], urls: string[], level: string, clearOld = false, clearValue = '') {
   const keep = fields.filter((f) => !IMG_RE.test(f.name));
   const alts = urls.slice(1, MAX_ALT + 1);
   const img = level === 'VAP'
@@ -105,7 +105,7 @@ export function withImages(fields: { name: string; value: any }[], urls: string[
     : [{ name: 'digital_assets.images.primary_image_url', value: urls[0] },
        ...alts.map((u, i) => ({ name: `digital_assets.images.alternate_image_urls[${i + 1}]`, value: u })),
        // clear the old slots above the new photos, so target.com stops showing photos from earlier sends
-       ...(clearOld ? Array.from({ length: Math.max(0, CLEAR_ALT_TO - alts.length) }, (_, k) => ({ name: `digital_assets.images.alternate_image_urls[${alts.length + k + 1}]`, value: '' })) : [])];
+       ...(clearOld ? Array.from({ length: Math.max(0, CLEAR_ALT_TO - alts.length) }, (_, k) => ({ name: `digital_assets.images.alternate_image_urls[${alts.length + k + 1}]`, value: clearValue })) : [])];
   return [...keep, ...img];
 }
 
@@ -113,7 +113,7 @@ export type PushProgress = { total: number; done: number; sent: number; failed: 
 
 /** Send only the images of the saved plan to Target (works on locked "keep Target content" products).
  * Sizes go out 4 at a time (the global Target rate limit still applies); onProgress reports each finished size. */
-export async function pushImages(productId: string, opts: { colors?: string[]; skus?: string[]; clearOld?: boolean } = {}, onProgress?: (p: PushProgress) => void) {
+export async function pushImages(productId: string, opts: { colors?: string[]; skus?: string[]; clearOld?: boolean; clearValue?: string } = {}, onProgress?: (p: PushProgress) => void) {
   const { p, vs, colorOf, plan: saved, auto } = await load(productId);
   // nothing saved in the Images tab: send each color only its own Shopify photos (split by color)
   const plan: ImagePlan = Object.keys(saved).length ? saved : auto.ok ? auto.byColor : {};
@@ -139,7 +139,7 @@ export async function pushImages(productId: string, opts: { colors?: string[]; s
     const color = colorOf(v); const urls = pick(color)!;
     try {
       const cur = await T.getProduct(v.targetProductId!); // fresh copy: never send stale fields back
-      const fields = withImages(cur.fields ?? [], urls, cur.relationship_type ?? 'VC', !!opts.clearOld);
+      const fields = withImages(cur.fields ?? [], urls, cur.relationship_type ?? 'VC', !!opts.clearOld, String(opts.clearValue ?? ''));
       const body = { external_id: cur.external_id, relationship_type: cur.relationship_type, fields };
       if (isUnlisted(v, cur)) {
         const r = await T.updateKeepUnlisted(v.targetProductId!, body);
